@@ -302,28 +302,58 @@ examples:
       By default WAF is configured in `DetectionOnly` mode, which means it will only log detected attacks without
       blocking them. To enable active blocking, this example sets `SecRuleEngine On` in the configuration. It also
       sets `SecResponseBodyAccess Off` to disable response body inspection as it's not needed for the example.
+    config:
+      directives:
+        - Include @coraza.conf
+        - SecRuleEngine On
+        - SecResponseBodyAccess Off
+        - Include @crs-setup.conf
+        - Include @owasp_crs/*.conf
+    commands:
+      - argv:
+          - curl
+          - --silent
+          - --show-error
+          - --include
+          - --max-time
+          - "10"
+          - --request
+          - POST
+          - --data
+          - "1%27%20ORDER%20BY%203--%2B"
+          - "${PROXY_URL}/post"
     code: |
-      # Start WAF with recommended OWASP CRS rules and enforcement enabled
-      boe run --extension coraza-waf --config '
-        {
-          "directives": [
-            "Include @coraza.conf",
-            "SecRuleEngine On",
-            "SecResponseBodyAccess Off",
-            "Include @crs-setup.conf",
-            "Include @owasp_crs/*.conf"
-          ]
-        }'
+      # Local upstream (started by this generator)
+      # Run the following commands from the repository root.
+      $ export PROXY_URL='http://127.0.0.1:10000'
+      $ export ADMIN_URL='http://127.0.0.1:9901'
+      $ export UPSTREAM_ADDRESS='127.0.0.1:10001'
+      $ export WORK_DIR="$(mktemp -d)"
+      $ go run ./cli/tools/gen-examples -serve-upstream -upstream-address "${UPSTREAM_ADDRESS}" &
+      $ UPSTREAM_PID=$!
 
-      # Try sending a SQL injection payload and see the request rejected
-      curl -v http://localhost:10000/post -X POST --data "1%27%20ORDER%20BY%203--%2B"
+      # Start Envoy
+      $ boe run --local extensions/composer/waf --listen-port "${PROXY_URL##*:}" --admin-port "${ADMIN_URL##*:}" --envoy-version 1.38.0 --cluster-insecure "${UPSTREAM_ADDRESS}" --test-upstream-cluster "${UPSTREAM_ADDRESS}" --config '{"directives":["Include @coraza.conf","SecRuleEngine On","SecResponseBodyAccess Off","Include @crs-setup.conf","Include @owasp_crs/*.conf"]}' &
+      $ BOE_PID=$!
+      $ for i in $(seq 1 300); do
+          [ "$(curl --silent --max-time 1 "${ADMIN_URL}/ready" || true)" = LIVE ] && break
+          sleep 0.1
+        done
+      $ cd "${WORK_DIR}"
 
-      < HTTP/1.1 403 Forbidden
-      < content-length: 22
-      < content-type: text/plain
-      < date: Thu, 12 Feb 2026 10:28:16 GMT
-      < server: envoy
-      <
+      $ curl --silent --show-error --include --max-time 10 --request POST --data '1%27%20ORDER%20BY%203--%2B' "${PROXY_URL}"/post
+      # Output:
+      # HTTP/1.1 403 Forbidden
+      # date: Sat, 03 Oct 2026 07:40:18 GMT
+      # server: envoy
+      # content-length: 0
+      #
+      # Line endings: CRLF,CRLF,CRLF,CRLF,CRLF
+      # End output
+
+      $ cd - >/dev/null
+      $ kill "${BOE_PID}" "${UPSTREAM_PID}"
+      $ rm -rf "${WORK_DIR}"
   - title: CRS plugin from local filesystem
     description: |
       The following example demonstrates how to load a CRS plugin from the local filesystem and run the WAF plugin
