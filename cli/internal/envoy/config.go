@@ -721,8 +721,12 @@ func setUpstreamHeaderFormatter(clusters []*clusterv3.Cluster, f *corev3.TypedEx
 	}
 	var skipped []skippedCluster
 	for _, c := range clusters {
-		optsAny, ok := c.GetTypedExtensionProtocolOptions()[httpProtocolOptionsKey]
-		if !ok {
+		opts := &httpv3.HttpProtocolOptions{}
+		if optsAny, ok := c.GetTypedExtensionProtocolOptions()[httpProtocolOptionsKey]; ok {
+			if err := optsAny.UnmarshalTo(opts); err != nil {
+				return nil, fmt.Errorf("cluster %q: failed to read HTTP protocol options: %w", c.GetName(), err)
+			}
+		} else {
 			if hasLegacyHTTPProtocolSettings(c) {
 				skipped = append(skipped, skippedCluster{
 					c.GetName(),
@@ -730,14 +734,6 @@ func setUpstreamHeaderFormatter(clusters []*clusterv3.Cluster, f *corev3.TypedEx
 				})
 				continue
 			}
-			optsAny = nil
-		}
-		opts := &httpv3.HttpProtocolOptions{}
-		if optsAny != nil {
-			if err := optsAny.UnmarshalTo(opts); err != nil {
-				return nil, fmt.Errorf("cluster %q: failed to read HTTP protocol options: %w", c.GetName(), err)
-			}
-		} else {
 			opts.UpstreamProtocolOptions = &httpv3.HttpProtocolOptions_ExplicitHttpConfig_{
 				ExplicitHttpConfig: &httpv3.HttpProtocolOptions_ExplicitHttpConfig{
 					ProtocolConfig: &httpv3.HttpProtocolOptions_ExplicitHttpConfig_HttpProtocolOptions{
