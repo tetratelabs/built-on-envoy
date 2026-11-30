@@ -193,7 +193,7 @@ fn new_header_formatter_config(
     match Config::parse(config) {
         Ok(cfg) => Some(Box::new(SharedConfig(Arc::new(cfg)))),
         Err(err) => {
-            eprintln!("header-case: {err}");
+            envoy_log_error!("header-case: invalid config: {err}");
             None
         }
     }
