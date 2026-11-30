@@ -7,6 +7,10 @@
 //!
 //! Envoy lowercases header names. Some legacy HTTP/1 peers expect specific casing, so this
 //! module can keep the casing the peer sent, apply proper casing, or force exact spellings.
+//!
+//! Envoy doesn't call the formatter for responses it builds itself, such as a direct response
+//! or a 503, so those still go out lowercase.
+//! TODO: follow up on https://github.com/envoyproxy/envoy/issues/49688.
 
 use envoy_proxy_dynamic_modules_rust_sdk::header_formatter::*;
 use envoy_proxy_dynamic_modules_rust_sdk::*;
