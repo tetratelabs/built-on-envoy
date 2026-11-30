@@ -728,10 +728,12 @@ func setUpstreamHeaderFormatter(clusters []*clusterv3.Cluster, f *corev3.TypedEx
 			}
 		} else {
 			if hasLegacyHTTPProtocolSettings(c) {
-				skipped = append(skipped, skippedCluster{
-					c.GetName(),
-					"cluster uses legacy HTTP protocol fields; header formatter not applied to its responses",
-				})
+				if !legacyHTTP2Only(c) {
+					skipped = append(skipped, skippedCluster{
+						c.GetName(),
+						"cluster uses legacy HTTP protocol fields; header formatter not applied to its responses",
+					})
+				}
 				continue
 			}
 			opts.UpstreamProtocolOptions = &httpv3.HttpProtocolOptions_ExplicitHttpConfig_{
@@ -798,6 +800,14 @@ func hasLegacyHTTPProtocolSettings(c *clusterv3.Cluster) bool {
 		c.GetCommonHttpProtocolOptions() != nil ||
 		c.GetUpstreamHttpProtocolOptions() != nil ||
 		c.GetProtocolSelection() != clusterv3.Cluster_USE_CONFIGURED_PROTOCOL
+}
+
+// legacyHTTP2Only reports whether a cluster using the older fields talks only HTTP/2 upstream.
+// HTTP/2 has no header casing to format, so skipping it needs no warning.
+func legacyHTTP2Only(c *clusterv3.Cluster) bool {
+	//nolint:staticcheck // Reading deprecated fields on purpose.
+	return c.GetHttp2ProtocolOptions() != nil &&
+		c.GetProtocolSelection() == clusterv3.Cluster_USE_CONFIGURED_PROTOCOL
 }
 
 // prependCluster prepends c to clusters if c is non-nil, otherwise returns clusters unchanged.
