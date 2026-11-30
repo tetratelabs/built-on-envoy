@@ -15,8 +15,7 @@
     "added_header_case": {
       "type": "string",
       "enum": ["proper_case", "lowercase"],
-      "default": "proper_case",
-      "description": "Casing for headers Envoy adds, such as x-request-id or headers set by filters. Only valid when mode is preserve."
+      "description": "Casing for headers Envoy adds, such as x-request-id or headers set by filters. Only valid when mode is preserve. Defaults to proper_case."
     },
     "overrides": {
       "type": "object",
