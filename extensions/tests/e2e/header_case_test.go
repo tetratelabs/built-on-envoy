@@ -11,8 +11,6 @@ import (
 	"io"
 	"net"
 	"net/textproto"
-	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +22,7 @@ import (
 )
 
 func TestHeaderCase(t *testing.T) {
-	skipBeforeEnvoy140(t)
+	internaltesting.SkipIfEnvoyNotSupportedByExtension(t, "header-case")
 
 	tests := []struct {
 		name   string
@@ -100,21 +98,6 @@ func TestHeaderCase(t *testing.T) {
 				assert.Contains(t, response, "\r\n"+line, "client response:\n%s", response)
 			}
 		})
-	}
-}
-
-// skipBeforeEnvoy140 skips the test when ENVOY_VERSION pins an Envoy without the dynamic module
-// header formatter, which first shipped in 1.40.0. Unset or dev versions run the test.
-func skipBeforeEnvoy140(t *testing.T) {
-	v := os.Getenv("ENVOY_VERSION")
-	parts := strings.SplitN(v, ".", 3)
-	if len(parts) < 2 {
-		return
-	}
-	major, err1 := strconv.Atoi(parts[0])
-	minor, err2 := strconv.Atoi(parts[1])
-	if err1 == nil && err2 == nil && (major < 1 || (major == 1 && minor < 40)) {
-		t.Skipf("header formatter dynamic modules need Envoy 1.40+, got %s", v)
 	}
 }
 
