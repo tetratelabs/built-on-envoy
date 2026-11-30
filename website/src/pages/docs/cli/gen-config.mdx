@@ -14,7 +14,9 @@ deployments, or using with external Envoy management tools.
 
 By default, it outputs a complete Envoy bootstrap configuration ready to use with Envoy.
 Use the `--minimal` flag to generate only the extension-generated resources (useful for
-embedding in existing configs).
+embedding in existing configs). A `header_formatter` entry in the minimal output must be set
+on the HTTP connection manager and on each upstream HTTP/1 cluster, or only one direction
+gets the formatting. See the extension's README for the exact fields.
 
 You can enable multiple extensions using the `--extension` flag, and also load extensions
 from local directories using `--local` for development and testing purposes.
