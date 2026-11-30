@@ -514,7 +514,7 @@ func TestDynamicModuleFilterGeneratorHeaderFormatter(t *testing.T) {
 		}
 		hfAny, err := anypb.New(hf)
 		require.NoError(t, err)
-		checkProtos(t, []*corev3.TypedExtensionConfig{{Name: manifest.Name, TypedConfig: hfAny}}, got.HeaderFormatters)
+		checkProto(t, &corev3.TypedExtensionConfig{Name: manifest.Name, TypedConfig: hfAny}, got.HeaderFormatter)
 	}
 }
 

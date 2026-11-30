@@ -66,9 +66,9 @@ type (
 		// (i.e. one whose socket address protocol is UDP), kept separate from ListenerFilters
 		// (TCP listener filters) so the config renderer can build the right kind of listener.
 		UDPListenerFilters []*listenerv3.ListenerFilter
-		// HeaderFormatters are HTTP/1 stateful header formatters. They are not filters: the config
-		// renderer sets them on the HTTP connection manager and on the upstream clusters.
-		HeaderFormatters []*corev3.TypedExtensionConfig
+		// HeaderFormatter is the HTTP/1 stateful header formatter, or nil. It is not a filter: the
+		// config renderer sets it on the HTTP connection manager and on the upstream clusters.
+		HeaderFormatter *corev3.TypedExtensionConfig
 		// TODO(huabing): may need to add more resources
 	}
 )
@@ -263,7 +263,7 @@ func (d DynamicModuleFilterGenerator) GenerateFilterConfig(manifest *extensions.
 	var networkFilters []*listenerv3.Filter
 	var listenerFilters []*listenerv3.ListenerFilter
 	var udpListenerFilters []*listenerv3.ListenerFilter
-	var headerFormatters []*corev3.TypedExtensionConfig
+	var headerFormatter *corev3.TypedExtensionConfig
 
 	for _, filterType := range manifest.FilterTypes {
 		switch filterType {
@@ -319,10 +319,14 @@ func (d DynamicModuleFilterGenerator) GenerateFilterConfig(manifest *extensions.
 			if err != nil {
 				return nil, fmt.Errorf("failed to marshal dynamic module header formatter to Any: %w", err)
 			}
-			headerFormatters = append(headerFormatters, &corev3.TypedExtensionConfig{
+			// Envoy takes only one header formatter.
+			if headerFormatter != nil {
+				return nil, fmt.Errorf("extension %q: header_formatter is listed more than once", manifest.Name)
+			}
+			headerFormatter = &corev3.TypedExtensionConfig{
 				Name:        manifest.Name,
 				TypedConfig: dynamicModuleAny,
-			})
+			}
 		default: // FilterTypeHTTP or empty
 			protoConfig := &dymhttpv3.DynamicModuleFilter{
 				DynamicModuleConfig: moduleConfig,
@@ -345,7 +349,7 @@ func (d DynamicModuleFilterGenerator) GenerateFilterConfig(manifest *extensions.
 		NetworkFilters:     networkFilters,
 		ListenerFilters:    listenerFilters,
 		UDPListenerFilters: udpListenerFilters,
-		HeaderFormatters:   headerFormatters,
+		HeaderFormatter:    headerFormatter,
 	}, nil
 }
 

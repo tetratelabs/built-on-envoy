@@ -315,12 +315,12 @@ func generateConfig(params *ConfigGenerationParams) (GeneratedConfigResources, e
 		listenerFilters = append(listenerFilters, resources.ListenerFilters...)
 		udpListenerFilters = append(udpListenerFilters, resources.UDPListenerFilters...)
 		clusters = append(clusters, resources.Clusters...)
-		for _, f := range resources.HeaderFormatters {
+		if resources.HeaderFormatter != nil {
 			if headerFormatter != nil {
 				return GeneratedConfigResources{}, fmt.Errorf("extension %q: only one header formatter can be enabled, %q is already set",
 					ext.Name, headerFormatter.Name)
 			}
-			headerFormatter = f
+			headerFormatter = resources.HeaderFormatter
 		}
 	}
 
