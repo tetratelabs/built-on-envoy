@@ -14,11 +14,11 @@
     "@astrojs/mdx": "^8.1.6",
     "astro": "^7.4.13",
     "astro-mermaid": "^2.2.0",
-    "marked": "^18.2.1",
+    "marked": "^18.3.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6"
+    "@types/node": "^26.6.11"
   },
   "overrides": {
     "lodash-es": "^4.18.1"
