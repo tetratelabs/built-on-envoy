@@ -141,8 +141,10 @@ impl CaseFormatter {
 
     fn observe(&mut self, key: &str) {
         if self.config.mode == Mode::Preserve {
+            // Keep the first spelling, like Envoy's preserve_case formatter.
             self.observed
-                .insert(key.to_ascii_lowercase(), key.to_string());
+                .entry(key.to_ascii_lowercase())
+                .or_insert_with(|| key.to_string());
         }
     }
 
@@ -285,11 +287,11 @@ mod tests {
     }
 
     #[test]
-    fn preserve_mode_last_casing_wins() {
+    fn preserve_mode_first_casing_wins() {
         let mut f = formatter("{}");
-        f.observe("x-dup");
-        f.observe("X-DUP");
-        assert_eq!(format(&mut f, "x-dup").as_deref(), Some("X-DUP"));
+        f.observe("X-Dup");
+        f.observe("x-DUP");
+        assert_eq!(format(&mut f, "x-dup").as_deref(), Some("X-Dup"));
     }
 
     #[test]
