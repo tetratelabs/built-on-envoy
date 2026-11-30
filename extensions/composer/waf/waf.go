@@ -24,6 +24,7 @@ const (
 	defaultMetadataNamespace = "io.builtonenvoy.waf"
 	metadataKeyBlockRule     = "block_rule"
 	metadataKeyBlockPhase    = "block_phase"
+	metadataKeyMatchedRules  = "matched_rules"
 )
 
 type wafPluginFactory struct {
@@ -32,6 +33,7 @@ type wafPluginFactory struct {
 	mode               wafMode
 	requestURIPathOnly bool
 	metrics            *metrics
+	metadata           metadataConfig
 }
 
 type perRouteWafPluginConfig struct {
@@ -66,6 +68,7 @@ func (f *wafPluginFactory) Create(handle shared.HttpFilterHandle) shared.HttpFil
 		requestURIPathOnly: requestURIPathOnly,
 		metrics:            f.metrics,
 		metadataNamespace:  defaultMetadataNamespace,
+		metadata:           f.metadata,
 	}
 }
 
@@ -96,12 +99,13 @@ func (f *wafPluginConfigFactory) Create(handle shared.HttpFilterConfigHandle, un
 		mode:               cfg.mode,
 		requestURIPathOnly: cfg.requestURIPathOnly,
 		metrics:            newMetrics(handle, cfg.metrics),
+		metadata:           cfg.metadata,
 	}, nil
 }
 
 func (f *wafPluginConfigFactory) CreatePerRoute(unparsedConfig []byte) (any, error) {
-	// Per-route configurations do not override the metrics settings, but an invalid metrics object is
-	// rejected here too, as parseConfig does for the whole configuration.
+	// Per-route configurations do not override the metrics and metadata settings, but an invalid metrics
+	// or metadata object is rejected here too, as parseConfig does for the whole configuration.
 	cfg, err := parseConfig(unparsedConfig, logger.GetLogger())
 	if err != nil {
 		return nil, err
@@ -127,13 +131,14 @@ type wafPlugin struct {
 	requestURIPathOnly bool
 	metrics            *metrics
 	metadataNamespace  string
+	metadata           metadataConfig
 
 	txContext             ctypes.Transaction
 	wafElapsed            time.Duration // summed time spent in the waf callbacks (WAF-added latency)
 	txDone                bool          // WAF analysis complete and metrics emitted: set by recordTxMetrics, exactly once
 	txReleased            bool          // transaction closed and returned to the pool: see releaseTransaction
 	protocol              string
-	isUpgrade             bool
+	isTunnel              bool
 	isSSE                 bool
 	requestBodyProcessed  bool
 	responseBodyProcessed bool
@@ -183,14 +188,38 @@ func (p *wafPlugin) initializeTransaction(headers shared.HeaderMap) {
 	id := headers.GetOne("x-request-id").ToString()
 	p.txContext = p.config.NewTransactionWithID(id)
 	p.metrics.RecordTxCreated(p.handle)
-	p.isUpgrade = p.checkUpgrade(headers)
+	p.isTunnel = p.checkTunnel(headers)
 }
 
-func (p *wafPlugin) checkUpgrade(headers shared.HeaderMap) bool {
+// checkTunnel reports whether the request opens a tunnel, as Envoy calls both an
+// upgrade (e.g. WebSocket) and a CONNECT. Envoy passes both to the filter with
+// end_stream=false and forwards the stream payload as body data, which ends only
+// with the stream, so the WAF must not wait for the end of the request body.
+func (p *wafPlugin) checkTunnel(headers shared.HeaderMap) bool {
+	if headers.GetOne(":method").ToUnsafeString() == "CONNECT" {
+		return true
+	}
 	connectionHeader := headers.GetOne("connection").ToUnsafeString()
 	upgrade := headers.GetOne("upgrade").ToUnsafeString()
 	return strings.Contains(strings.ToLower(connectionHeader), "upgrade") &&
 		upgrade != ""
+}
+
+// hasChunkedBody reports whether an HTTP/1.x request, as this filter sees it,
+// carries a body without Content-Length, which means it was sent with
+// Transfer-Encoding: chunked. Envoy's connection manager removes that header
+// before HTTP filters run, so CRS rules such as 920171 (GET or HEAD with
+// Transfer-Encoding) and 920180 (POST without Content-Length or
+// Transfer-Encoding) can't see it. Envoy's HTTP/1 codec opens a stream with a
+// body only for chunked requests, a Content-Length above 0, and upgrades, and
+// it rejects transfer codings other than chunked (501). Upgrade and CONNECT
+// requests keep the stream open without a body, so they are left out.
+func (p *wafPlugin) hasChunkedBody(headers shared.HeaderMap, method string, endOfStream bool) bool {
+	if endOfStream || p.isTunnel || method == "CONNECT" || !strings.HasPrefix(p.protocol, "HTTP/1") {
+		return false
+	}
+	return headers.GetOne("content-length").ToUnsafeString() == "" &&
+		headers.GetOne("transfer-encoding").ToUnsafeString() == ""
 }
 
 func (p *wafPlugin) checkSSE(headers shared.HeaderMap) bool {
@@ -223,7 +252,14 @@ func (p *wafPlugin) OnRequestHeaders(headers shared.HeaderMap, endOfStream bool)
 	method := headers.GetOne(":method").ToString()
 	// Start from :path (path and query).
 	uri := headers.GetOne(":path").ToString()
-	if !p.requestURIPathOnly {
+	switch {
+	case uri == "":
+		// A classic CONNECT has no :path, and no absolute URL either. Use "//host:port" as net/http
+		// does, in both modes: a bare authority does not always parse as a URI (e.g.
+		// "10.0.0.1:443"), and "scheme://host:port" is not a valid CONNECT request line
+		// for CRS rule 920100.
+		uri = "//" + host
+	case !p.requestURIPathOnly:
 		// Legacy fallback: REQUEST_URI is the absolute URL.
 		// This is currently the default behavior, and it will be flipped to path-only in a future release.
 		scheme := headers.GetOne(":scheme").ToString()
@@ -231,10 +267,6 @@ func (p *wafPlugin) OnRequestHeaders(headers shared.HeaderMap, endOfStream bool)
 			scheme = "http"
 		}
 		uri = scheme + "://" + host + uri
-	} else if uri == "" {
-		// CONNECT has no :path. Use "//host:port" as net/http does, since a bare
-		// authority does not always parse as a URI.
-		uri = "//" + host
 	}
 
 	// CRS rules tend to expect Host even with HTTP/2
@@ -243,6 +275,9 @@ func (p *wafPlugin) OnRequestHeaders(headers shared.HeaderMap, endOfStream bool)
 	headerMap := headers.GetAll()
 	for _, header := range headerMap {
 		p.txContext.AddRequestHeader(header[0].ToString(), header[1].ToString())
+	}
+	if p.hasChunkedBody(headers, method, endOfStream) {
+		p.txContext.AddRequestHeader("Transfer-Encoding", "chunked")
 	}
 
 	p.txContext.ProcessConnection(srcIP, srcPort, dstIP, dstPort)
@@ -253,9 +288,9 @@ func (p *wafPlugin) OnRequestHeaders(headers shared.HeaderMap, endOfStream bool)
 		return shared.HeadersStatusStop
 	}
 
-	// If endOfStream is true or if we won't buffer the body (upgrade), call handleRequestBody to run phase 2 rules.
+	// If endOfStream is true or if we won't buffer the body (tunnel), call handleRequestBody to run phase 2 rules.
 	// This allows rules in the request body phase to run, even if there is no actual body to process and before sending the headers.
-	if endOfStream || p.isUpgrade {
+	if endOfStream || p.isTunnel {
 		if !p.handleRequestBody() {
 			return shared.HeadersStatusStop
 		}
@@ -393,10 +428,10 @@ func (p *wafPlugin) OnResponseHeaders(headers shared.HeaderMap, endOfStream bool
 		return shared.HeadersStatusStop
 	}
 
-	// If endOfStream is true or if we are not going to buffer the response body anyway (upgrade or SSE),
+	// If endOfStream is true or if we are not going to buffer the response body anyway (tunnel or SSE),
 	// run handleResponseBody to enforce phase 4 rules. Doing so, response variables already populated
 	// are checked, before the headers are sent back.
-	if endOfStream || p.isUpgrade || p.isSSE {
+	if endOfStream || p.isTunnel || p.isSSE {
 		if !p.handleResponseBody() {
 			return shared.HeadersStatusStop
 		}
@@ -504,14 +539,22 @@ func (p *wafPlugin) OnStreamComplete() {
 	p.releaseTransaction()
 }
 
-// releaseTransaction runs ProcessLogging (phase 5 + audit logging), closes the transaction,
-// returning it to Coraza's pool, and marks it as released. It is a no-op if there is no
-// transaction.
+// releaseTransaction runs ProcessLogging (phase 5 + audit logging), counts the matched rules and sets
+// the matched_rules metadata when they are enabled (OnStreamComplete runs before the access log is
+// written), closes the transaction, returning it to Coraza's pool, and marks it as released. It is a
+// no-op if there is no transaction.
 func (p *wafPlugin) releaseTransaction() {
 	if p.txContext == nil {
 		return
 	}
 	p.txContext.ProcessLogging()
+	matched := p.txContext.MatchedRules()
+	p.metrics.RecordMatchedRules(p.handle, p.authority, matched)
+	if p.metadata.matchedRules {
+		if ids := matchedRuleIDs(matched); ids != "" {
+			p.handle.SetMetadata(p.metadataNamespace, metadataKeyMatchedRules, ids)
+		}
+	}
 	if err := p.txContext.Close(); err != nil {
 		p.handle.Log(shared.LogLevelDebug, "Failed to close WAF transaction: %v", err.Error())
 	}
@@ -525,7 +568,7 @@ func (p *wafPlugin) releaseTransaction() {
 // by the WAF) and, as soon as the WAF analysis is done, marks the transaction
 // done, emitting its metrics. The transaction stays live: audit logging
 // (phase 5) and closing are deferred to OnStreamComplete, outside the data path,
-// except for long-lived streams (upgraded or SSE), whose transaction is released
+// except for long-lived streams (tunnels or SSE), whose transaction is released
 // right away.
 //
 // The WAF analysis is done when:
@@ -553,7 +596,7 @@ func (p *wafPlugin) trackAndMarkTxDone(start time.Time) {
 		(p.mode == modeRequestOnly && p.requestBodyProcessed) { // phase 2 has run in request-only mode
 		p.recordTxMetrics()
 		// The WAF does not inspect WebSocket frames or SSE events: once the analysis of a
-		// long-lived stream (upgraded or SSE) is done its transaction is idle, yet holding it
+		// long-lived stream (tunnel or SSE) is done its transaction is idle, yet holding it
 		// until the stream ends (often hours) keeps alive whatever memory it grew while
 		// serving previous requests, as Coraza pools and reuses transactions. Many long-lived
 		// streams can therefore pin a large amount of memory, so release it now.
@@ -563,7 +606,7 @@ func (p *wafPlugin) trackAndMarkTxDone(start time.Time) {
 		// worker instead does not avoid that, as the task runs before the headers are flushed.
 		//
 		// An interrupted stream ends right away and is released by OnStreamComplete.
-		if (p.isUpgrade || p.isSSE) && !p.txContext.IsInterrupted() {
+		if (p.isTunnel || p.isSSE) && !p.txContext.IsInterrupted() {
 			p.releaseTransaction()
 		}
 	}
