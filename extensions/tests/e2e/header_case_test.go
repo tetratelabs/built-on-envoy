@@ -62,11 +62,16 @@ func TestHeaderCase(t *testing.T) {
 		},
 	}
 
+	// go-httpbin can't be used here: Go's net/http canonicalizes header names.
+	upstreamAddr, requests := startRawUpstream(t)
+	t.Setenv(internaltesting.TestUpstreamClusterInsecure.Name(), upstreamAddr)
+
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			upstreamAddr, requests := startRawUpstream(t)
-			// go-httpbin can't be used here: Go's net/http canonicalizes header names.
-			t.Setenv(internaltesting.TestUpstreamClusterInsecure.Name(), upstreamAddr)
+			// Drop anything a previous case left behind.
+			for len(requests) > 0 {
+				<-requests
+			}
 
 			ports := internaltesting.FreePorts(t, 2)
 			proxyPort, adminPort := ports[0], ports[1]
