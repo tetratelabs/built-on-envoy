@@ -169,9 +169,12 @@ func FullConfigRenderer(params *ConfigGenerationParams, gen *GeneratedConfigReso
 		}
 	}
 
-	cfg, err := buildFullConfig(params.AdminAddress, cmp.Or(params.ListenerAddress, "0.0.0.0"), params.ListenerPort, clusterName, hostRewrite, newCluster, gen.HTTPFilters, gen.NetworkFilters, gen.ListenerFilters, gen.UDPListenerFilters, gen.HeaderFormatter, gen.Clusters, listenerTLS)
+	cfg, skipped, err := buildFullConfig(params.AdminAddress, cmp.Or(params.ListenerAddress, "0.0.0.0"), params.ListenerPort, clusterName, hostRewrite, newCluster, gen.HTTPFilters, gen.NetworkFilters, gen.ListenerFilters, gen.UDPListenerFilters, gen.HeaderFormatter, gen.Clusters, listenerTLS)
 	if err != nil {
 		return "", fmt.Errorf("failed to build config: %w", err)
+	}
+	for _, sc := range skipped {
+		params.Logger.Warn(sc.reason, "cluster", sc.name)
 	}
 	cfgYaml, err := ProtoToYaml(cfg)
 	if err != nil {
@@ -507,24 +510,24 @@ func parseCluster(shortSpec string, tls bool) (*clusterv3.Cluster, error) {
 // and allows us to use the proto marshalling functions. Otherwise, we would have to create a wrapper
 // proto on our own, or marshal the config manually.
 // TODO(nacx): Is there a wrapper for `admin` and `static_resources` we could use other than Bootstrap?
-func buildFullConfig(adminAddress, listenerAddress string, listenerPort uint32, testUpstreamClusterName, testUpstreamHostRewrite string, newCluster *clusterv3.Cluster, httpFilters []*hcmv3.HttpFilter, networkFilters []*listenerv3.Filter, listenerFilters []*listenerv3.ListenerFilter, udpListenerFilters []*listenerv3.ListenerFilter, headerFormatter *corev3.TypedExtensionConfig, clusters []*clusterv3.Cluster, listenerTLS *corev3.TransportSocket) (*bootstrapv3.Bootstrap, error) {
+func buildFullConfig(adminAddress, listenerAddress string, listenerPort uint32, testUpstreamClusterName, testUpstreamHostRewrite string, newCluster *clusterv3.Cluster, httpFilters []*hcmv3.HttpFilter, networkFilters []*listenerv3.Filter, listenerFilters []*listenerv3.ListenerFilter, udpListenerFilters []*listenerv3.ListenerFilter, headerFormatter *corev3.TypedExtensionConfig, clusters []*clusterv3.Cluster, listenerTLS *corev3.TransportSocket) (*bootstrapv3.Bootstrap, []skippedCluster, error) {
 	adminHost, adminPortStr, err := net.SplitHostPort(adminAddress)
 	if err != nil {
-		return nil, fmt.Errorf("invalid admin address %q: %w", adminAddress, err)
+		return nil, nil, fmt.Errorf("invalid admin address %q: %w", adminAddress, err)
 	}
 	adminPort, err := strconv.ParseUint(adminPortStr, 10, 32)
 	if err != nil {
-		return nil, fmt.Errorf("invalid admin port in %q: %w", adminAddress, err)
+		return nil, nil, fmt.Errorf("invalid admin port in %q: %w", adminAddress, err)
 	}
 
 	hcm, err := buildHTTPConnectionManager(httpFilters, headerFormatter, testUpstreamClusterName, testUpstreamHostRewrite)
 	if err != nil {
-		return nil, fmt.Errorf("failed to build HTTP connection manager: %w", err)
+		return nil, nil, fmt.Errorf("failed to build HTTP connection manager: %w", err)
 	}
 
 	hcmAny, err := anypb.New(hcm)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal HTTP connection manager to Any: %w", err)
+		return nil, nil, fmt.Errorf("failed to marshal HTTP connection manager to Any: %w", err)
 	}
 
 	networkFilters = append(networkFilters, &listenerv3.Filter{
@@ -593,8 +596,9 @@ func buildFullConfig(adminAddress, listenerAddress string, listenerPort uint32, 
 	}
 
 	allClusters := prependCluster(newCluster, clusters)
-	if err := setUpstreamHeaderFormatter(allClusters, headerFormatter); err != nil {
-		return nil, err
+	skipped, err := setUpstreamHeaderFormatter(allClusters, headerFormatter)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	return &bootstrapv3.Bootstrap{
@@ -607,7 +611,7 @@ func buildFullConfig(adminAddress, listenerAddress string, listenerPort uint32, 
 			Listeners: listeners,
 			Clusters:  allClusters,
 		},
-	}, nil
+	}, skipped, nil
 }
 
 // buildHTTPConnectionManager creates the HTTP connection manager configuration.
@@ -701,16 +705,29 @@ func headerKeyFormat(f *corev3.TypedExtensionConfig) *corev3.Http1ProtocolOption
 	}
 }
 
+// skippedCluster is an HTTP/1 cluster that didn't get the header formatter, so responses from it
+// aren't formatted the way the extension asks.
+type skippedCluster struct {
+	name   string
+	reason string
+}
+
 // setUpstreamHeaderFormatter sets the header formatter on each HTTP/1 cluster, so responses written
 // back to the client are formatted too. The HCM copy only covers requests sent upstream.
-func setUpstreamHeaderFormatter(clusters []*clusterv3.Cluster, f *corev3.TypedExtensionConfig) error {
+// It returns the clusters it had to leave alone so the caller can warn about them.
+func setUpstreamHeaderFormatter(clusters []*clusterv3.Cluster, f *corev3.TypedExtensionConfig) ([]skippedCluster, error) {
 	if f == nil {
-		return nil
+		return nil, nil
 	}
+	var skipped []skippedCluster
 	for _, c := range clusters {
 		optsAny, ok := c.GetTypedExtensionProtocolOptions()[httpProtocolOptionsKey]
 		if !ok {
 			if hasLegacyHTTPProtocolSettings(c) {
+				skipped = append(skipped, skippedCluster{
+					c.GetName(),
+					"cluster uses legacy HTTP protocol fields; header formatter not applied to its responses",
+				})
 				continue
 			}
 			optsAny = nil
@@ -718,7 +735,7 @@ func setUpstreamHeaderFormatter(clusters []*clusterv3.Cluster, f *corev3.TypedEx
 		opts := &httpv3.HttpProtocolOptions{}
 		if optsAny != nil {
 			if err := optsAny.UnmarshalTo(opts); err != nil {
-				return fmt.Errorf("cluster %q: failed to read HTTP protocol options: %w", c.GetName(), err)
+				return nil, fmt.Errorf("cluster %q: failed to read HTTP protocol options: %w", c.GetName(), err)
 			}
 		} else {
 			opts.UpstreamProtocolOptions = &httpv3.HttpProtocolOptions_ExplicitHttpConfig_{
@@ -730,21 +747,28 @@ func setUpstreamHeaderFormatter(clusters []*clusterv3.Cluster, f *corev3.TypedEx
 			}
 		}
 		h1 := http1Options(opts)
-		// Skip HTTP/2 or HTTP/3 only clusters, and clusters that already pick a header format.
-		if h1 == nil || h1.GetHeaderKeyFormat() != nil {
+		// HTTP/2 or HTTP/3 only clusters have nothing to format, so they're skipped quietly.
+		if h1 == nil {
+			continue
+		}
+		if h1.GetHeaderKeyFormat() != nil {
+			skipped = append(skipped, skippedCluster{
+				c.GetName(),
+				"cluster already sets a header key format; keeping it for its responses",
+			})
 			continue
 		}
 		h1.HeaderKeyFormat = headerKeyFormat(f)
 		updated, err := anypb.New(opts)
 		if err != nil {
-			return fmt.Errorf("cluster %q: failed to marshal HTTP protocol options: %w", c.GetName(), err)
+			return nil, fmt.Errorf("cluster %q: failed to marshal HTTP protocol options: %w", c.GetName(), err)
 		}
 		if c.TypedExtensionProtocolOptions == nil {
 			c.TypedExtensionProtocolOptions = map[string]*anypb.Any{}
 		}
 		c.TypedExtensionProtocolOptions[httpProtocolOptionsKey] = updated
 	}
-	return nil
+	return skipped, nil
 }
 
 // http1Options returns the HTTP/1 settings Envoy uses when it talks HTTP/1 to the upstream, creating
