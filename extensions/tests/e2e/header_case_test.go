@@ -60,7 +60,8 @@ func TestHeaderCase(t *testing.T) {
 		},
 	}
 
-	// go-httpbin can't be used here: Go's net/http canonicalizes header names.
+	// Go's HTTP server canonicalizes header names it reads, so a raw TCP upstream is used
+	// to see the casing Envoy actually sends.
 	upstreamAddr, requests := startRawUpstream(t)
 	t.Setenv(internaltesting.TestUpstreamClusterInsecure.Name(), upstreamAddr)
 
@@ -144,6 +145,8 @@ func serveRaw(conn net.Conn, requests chan<- string) {
 }
 
 // rawGet sends a request with mixed-case headers and returns the raw response head.
+// It talks plain TCP because Go's HTTP client canonicalizes header names when it
+// parses a response, which would hide the casing Envoy actually wrote.
 func rawGet(port int) (string, error) {
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
 	if err != nil {
