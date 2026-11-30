@@ -63,6 +63,8 @@ func TestHeaderCase(t *testing.T) {
 	// Go's HTTP server canonicalizes header names it reads, so a raw TCP upstream is used
 	// to see the casing Envoy actually sends.
 	upstreamAddr, requests := startRawUpstream(t)
+	// Clear the TLS upstream override, which would otherwise take precedence over this one.
+	t.Setenv(internaltesting.TestUpstreamCluster.Name(), "")
 	t.Setenv(internaltesting.TestUpstreamClusterInsecure.Name(), upstreamAddr)
 
 	for _, tc := range tests {

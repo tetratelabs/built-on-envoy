@@ -28,8 +28,9 @@ longDescription: |
 
   ## Where it applies
 
-  The formatter is set on both sides of the proxy: request headers sent to the upstream follow the
-  casing the client used, and response headers sent back follow the casing the upstream used.
+  The formatter is set on both sides of the proxy, so it formats request headers sent to the
+  upstream and response headers sent back to the client. Requests are only formatted when the
+  client speaks HTTP/1; requests from HTTP/2 or HTTP/3 clients reach the upstream lowercase.
 
   It only affects HTTP/1. HTTP/2 and HTTP/3 always use lowercase names. Trailers and the response
   reason phrase are not changed.
