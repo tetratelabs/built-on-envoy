@@ -31,7 +31,9 @@ boe run --local extensions/header-case --config '
 The CLI sets the formatter in two places, because Envoy picks the formatter from the side a message
 was received on:
 
-- On the HTTP connection manager, it formats request headers sent to the upstream.
+- On the HTTP connection manager, it formats request headers sent to the upstream. This only
+  works when the client speaks HTTP/1; requests from HTTP/2 or HTTP/3 clients reach the upstream
+  lowercase.
 - On each HTTP/1 upstream cluster, it formats response headers written back to the client.
   Clusters with existing HTTP/1 settings keep them and get the formatter added. HTTP/2-only
   clusters, clusters that already pick a header format, and clusters using the older
