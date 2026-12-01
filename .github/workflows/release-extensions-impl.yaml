@@ -64,15 +64,19 @@ jobs:
       fail-fast: false
       matrix:
         extension: ${{ fromJson(needs.prepare.outputs.native) }}
+        # Keep in sync with INDEX_PLATFORMS in publish-native.
         platform:
           - { os: linux, arch: amd64, runner: ubuntu-26.04 }
           - { os: linux, arch: arm64, runner: ubuntu-26.04-arm }
           - { os: darwin, arch: arm64, runner: macos-latest }
     steps:
       - uses: actions/checkout@v7
+      # Go plugins only load in a composer built with the exact same Go version, so every platform
+      # builds composer and its plugins with the Go version of the composer module (Linux passes it
+      # to the Dockerfiles). The Go tools (yq, oras) also run with it.
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: extensions/composer/go.mod
           cache-dependency-path: |
             tools/go.sum
             extensions/composer/go.sum
@@ -82,6 +86,21 @@ jobs:
       - uses: ./.github/actions/setup-rust
         if: runner.os == 'macOS' && matrix.extension.type == 'rust'
 
+      # Build everything before logging in, so the build (and third-party build scripts, which run
+      # on the host on macOS) never runs while the registry credentials are on disk.
+      - name: Build Rust extension
+        if: matrix.extension.type == 'rust'
+        env:
+          EXTENSION_PATH: ${{ matrix.extension.path }}
+        run: make -C extensions dist_rust
+
+      - name: Build Composer, Composer Lite and plugins
+        if: matrix.extension.name == 'composer'
+        run: |
+          make -C extensions/composer dist
+          make -C extensions/composer dist COMPOSER_LITE=true
+          make -C extensions/composer dist_plugins
+
       - name: Log in to GHCR
         env:
           GHCR_USER: ${{ github.actor }}
@@ -89,40 +108,46 @@ jobs:
         run: |
           go tool -modfile=tools/go.mod oras login ghcr.io -u "$GHCR_USER" --password-stdin <<<"$GHCR_TOKEN"
 
-      - name: Build and push Rust extension
+      - name: Push Rust extension
         if: matrix.extension.type == 'rust'
         env:
           EXTENSION_PATH: ${{ matrix.extension.path }}
-        run: make -C extensions dist_rust push_platform_rust
+        run: make -C extensions push_platform_rust
 
-      - name: Build and push Composer
+      - name: Push Composer, Composer Lite and plugins
         if: matrix.extension.name == 'composer'
-        run: make -C extensions/composer dist push_platform
+        run: |
+          make -C extensions/composer push_platform
+          make -C extensions/composer push_platform COMPOSER_LITE=true
+          make -C extensions/composer push_platform_plugins
 
-      - name: Build and push Composer Lite
-        if: matrix.extension.name == 'composer'
-        env:
-          COMPOSER_LITE: true
-        run: make -C extensions/composer dist push_platform
-
-      - name: Build and push Composer plugins
-        if: matrix.extension.name == 'composer'
-        run: make -C extensions/composer dist_plugins push_platform_plugins
+      - name: Log out of GHCR
+        if: always()
+        run: go tool -modfile=tools/go.mod oras logout ghcr.io || true
 
       - uses: actions/upload-artifact@v7
         with:
-          name: digests-${{ matrix.extension.path }}-${{ matrix.platform.os }}-${{ matrix.platform.arch }}
+          # '--' separates the extension path, so the download pattern of one extension never
+          # matches another one whose path starts with the same name.
+          name: digests--${{ matrix.extension.path }}--${{ matrix.platform.os }}-${{ matrix.platform.arch }}
           path: out/digests/
           if-no-files-found: error
           retention-days: 1
 
   # Merges the per-platform images of each native extension into the tagged multi-platform index.
+  # It runs even if some build-native legs failed, so a broken build of one extension does not block
+  # the release of the others: INDEX_PLATFORMS makes push_index fail for an extension that is
+  # missing the digest of any platform, instead of publishing a partial index.
   publish-native:
     needs: [prepare, build-native]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.native != '[]' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    env:
+      # Every platform in the build-native matrix (<os>-<arch>). Keep them in sync.
+      INDEX_PLATFORMS: linux-amd64 linux-arm64 darwin-arm64
     strategy:
       fail-fast: false
       matrix:
@@ -131,7 +156,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: extensions/composer/go.mod
           cache-dependency-path: tools/go.sum
       - uses: docker/setup-buildx-action@v4
       # Used by both oras and docker (to push the source code images).
@@ -143,7 +168,7 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
-          pattern: digests-${{ matrix.extension.path }}-*
+          pattern: digests--${{ matrix.extension.path }}--*
           path: out/digests/
           merge-multiple: true
 

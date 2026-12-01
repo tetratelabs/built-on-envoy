@@ -20,29 +20,37 @@ jobs:
       fail-fast: false
       matrix:
         extension: ${{ fromJson(inputs.extensions) }}
-        # macOS catches darwin breakage of the published darwin/arm64 artifacts.
+        # Same runners the release builds the native artifacts on (Linux builds run in Docker, so the
+        # Ubuntu version does not matter here).
         runner: [ubuntu-latest, macos-latest]
     defaults:
       run:
         working-directory: extensions
     steps:
       - uses: actions/checkout@v7
+      # The Makefile reads the manifest with yq, which runs as a Go tool.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/go.mod
+          cache-dependency-path: tools/go.sum
+      - uses: docker/setup-buildx-action@v4
+        if: runner.os == 'Linux'
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@cargo-llvm-cov
         if: runner.os == 'Linux'
 
+      # Format, lint and coverage do not depend on the platform.
       - run: make format-rust EXTENSION_PATH=${{ matrix.extension.path }}
         if: runner.os == 'Linux'
       - run: make lint-rust EXTENSION_PATH=${{ matrix.extension.path }}
         if: runner.os == 'Linux'
-      - run: make build-rust EXTENSION_PATH=${{ matrix.extension.path }}
       - run: make test-rust-coverage EXTENSION_PATH=${{ matrix.extension.path }}
         if: runner.os == 'Linux'
       - run: make test-rust EXTENSION_PATH=${{ matrix.extension.path }}
-        if: runner.os == 'macOS'
-      # Build the artifact exactly as the release does.
+        if: runner.os != 'Linux'
+
+      # Build the release artifact exactly as the release does, on every platform.
       - run: make dist_rust EXTENSION_PATH=${{ matrix.extension.path }}
-        if: runner.os == 'macOS'
 
       - uses: codecov/codecov-action@v7
         if: runner.os == 'Linux'

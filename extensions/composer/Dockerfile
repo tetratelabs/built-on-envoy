@@ -29,7 +29,8 @@ RUN mkdir -p /metadatas; find . -mindepth 2 \( -path './out/*' -o -path './targe
 
 FROM scratch AS final
 
-COPY --from=builder /workspace/libcomposer* /
+# Only the library: the cgo-generated header is not part of the artifact.
+COPY --from=builder /workspace/libcomposer*.so /
 COPY --from=builder /workspace/manifest.yaml /
 COPY --from=builder /metadatas/ /metadatas/
 # Use a wildcard to copy config.schema.json if it exists, since COPY will fail if the file does not exist and we want to

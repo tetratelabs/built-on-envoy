@@ -28,9 +28,11 @@ DIGEST_DIR ?= $(ROOT)/out/digests
 
 # Oldest macOS release the darwin artifacts support.
 export MACOSX_DEPLOYMENT_TARGET ?= 13.0
-# The Go toolchain objects target the build host's macOS, so linking for an older deployment
-# target prints a harmless "built for newer 'macOS' version" warning per object. Silence them.
-DARWIN_GO_LDFLAGS := -ldflags=-extldflags=-Wl,-w
+# cgo compiles its C objects for the build host's macOS, regardless of MACOSX_DEPLOYMENT_TARGET.
+# Target the same minimum macOS explicitly, so the objects match the deployment target and the
+# linker doesn't warn that they were "built for newer 'macOS' version" than the one being linked.
+DARWIN_CGO_ENV := CGO_CFLAGS="$(or $(CGO_CFLAGS),-O2 -g) -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)" \
+	CGO_LDFLAGS="$(or $(CGO_LDFLAGS),-O2 -g) -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)"
 
 # oras >= 1.3 is required (`oras manifest index create`); it is pinned in tools/go.mod.
 # `go tool -n` builds it if needed and prints the binary path, since the script runs it from other
@@ -40,6 +42,18 @@ OCI_PUSH = ORAS="$(shell go tool -n -modfile=$(ROOT)/tools/go.mod oras)" $(ROOT)
 # Tags of the multi-platform index: the version, plus 'dev' for development versions.
 # Expects IMAGE_REPO, VERSION and IMAGE_NONCE to be defined by the including Makefile.
 INDEX_TAGS = $(VERSION)$(IMAGE_NONCE)$(if $(filter %-dev,$(VERSION)),$(comma)dev)
+
+# Platforms (<os>-<arch>) that push_index requires a digest for. Releases set it to every published
+# platform, so a missing platform fails the release instead of publishing a partial index. When
+# empty (the default, for local use), the index is built from the digests that were pushed.
+INDEX_PLATFORMS ?=
+
+# Digest file written by push_platform for the host platform, and the digest files push_index
+# merges into the index.
+#   $(call digest_file,<name>)
+#   $(call index_digests,<name>)
+digest_file   = "$(DIGEST_DIR)/$(1)/$(DIST_OS)-$(DIST_ARCH)"
+index_digests = $(if $(strip $(INDEX_PLATFORMS)),$(foreach p,$(INDEX_PLATFORMS),"$(DIGEST_DIR)/$(1)/$(p)"),"$(DIGEST_DIR)/$(1)"/*)
 
 # Collects every sub-extension manifest.yaml and config.schema.json under a directory into another
 # one, preserving the directory structure. Portable replacement for GNU `install -D`.
