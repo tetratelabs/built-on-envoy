@@ -23,8 +23,9 @@ ARG LIB_NAME=libcomposer.so
 RUN CGO_ENABLED=1 go build -trimpath -buildmode=c-shared ${BUILD_TAG} -o ${LIB_NAME} ./main
 
 # Collect all sub-extension manifest.yaml and config.schema.json files preserving their directory structure.
-RUN mkdir -p /metadatas; find . -mindepth 2 \( -name 'manifest.yaml' -o -name 'config.schema.json' \) \
-    -exec sh -c 'install -D "$1" /metadatas/"$1"' _ {} \;
+# Keep in sync with collect_metadata in extensions/oci.mk.
+RUN mkdir -p /metadatas; find . -mindepth 2 \( -path './out/*' -o -path './target/*' \) -prune -o \( -name 'manifest.yaml' -o -name 'config.schema.json' \) \
+    -exec sh -c 'mkdir -p "$2/$(dirname "$1")" && cp "$1" "$2/$1"' _ {} /metadatas \;
 
 FROM scratch AS final
 
