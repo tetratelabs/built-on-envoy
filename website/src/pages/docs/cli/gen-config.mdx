@@ -14,7 +14,9 @@ deployments, or using with external Envoy management tools.
 
 By default, it outputs a complete Envoy bootstrap configuration ready to use with Envoy.
 Use the `--minimal` flag to generate only the extension-generated resources (useful for
-embedding in existing configs).
+embedding in existing configs). A `header_formatter` entry in the minimal output must be set
+on the HTTP connection manager and on each upstream HTTP/1 cluster, or only one direction
+gets the formatting. See the extension's README for the exact fields.
 
 You can enable multiple extensions using the `--extension` flag, and also load extensions
 from local directories using `--local` for development and testing purposes.
@@ -97,7 +99,7 @@ boe gen-config --help
 | `--local` | Path to a directory containing a local Extension to enable. | `[]string` | - | - | No |
 | `--dev` | Whether to allow downloading dev versions of extensions (with -dev suffix). By default, only stable versions are allowed. | `bool` | `false` | - | No |
 | `--config` | Optional JSON config string for extensions. Applied in order to combined --extension and --local flags. | `[]string` | - | - | No |
-| `--filter-type` | Set the filter type for an extension. Applied positionally to the combined --extension and --local flags. Accepted values: http, network, listener, udp_listener. | `[]string` | - | - | No |
+| `--filter-type` | Set the filter type for an extension. Applied positionally to the combined --extension and --local flags. Accepted values: http, network, listener, udp_listener, header_formatter. | `[]string` | - | - | No |
 | `--native-http-filter-before` | Optional YAML/JSON native HTTP filter list (or @filepath) per extension position. Overrides manifest nativeHttpFilters.before. | `[]string` | - | - | No |
 | `--native-http-filter-after` | Optional YAML/JSON native HTTP filter list (or @filepath) per extension position. Overrides manifest nativeHttpFilters.after. | `[]string` | - | - | No |
 | `--cluster` | Optional additional Envoy cluster provided in the host:tlsPort pattern. | `[]string` | - | - | No |
