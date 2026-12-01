@@ -50,3 +50,26 @@ jobs:
         env:
           TEST_BOE_REGISTRY: ghcr.io/tetratelabs/built-on-envoy
         run: go test -tags e2e -timeout 5m -v ./...
+
+  # Builds and tests the darwin artifacts (composer, composer-lite and the Go plugins) the same
+  # way the release does.
+  go-checks-darwin:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: extensions/composer
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: extensions/composer/go.mod
+          cache-dependency-path: |
+            extensions/composer/go.sum
+            tools/go.sum
+
+      - run: make dist
+      - run: make dist
+        env:
+          COMPOSER_LITE: true
+      - run: make dist_plugins
+      - run: make test

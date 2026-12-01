@@ -15,10 +15,13 @@ on:
 
 jobs:
   rust-checks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         extension: ${{ fromJson(inputs.extensions) }}
+        # macOS catches darwin breakage of the published darwin/arm64 artifacts.
+        runner: [ubuntu-latest, macos-latest]
     defaults:
       run:
         working-directory: extensions
@@ -26,13 +29,23 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@cargo-llvm-cov
+        if: runner.os == 'Linux'
 
       - run: make format-rust EXTENSION_PATH=${{ matrix.extension.path }}
+        if: runner.os == 'Linux'
       - run: make lint-rust EXTENSION_PATH=${{ matrix.extension.path }}
+        if: runner.os == 'Linux'
       - run: make build-rust EXTENSION_PATH=${{ matrix.extension.path }}
       - run: make test-rust-coverage EXTENSION_PATH=${{ matrix.extension.path }}
-      
+        if: runner.os == 'Linux'
+      - run: make test-rust EXTENSION_PATH=${{ matrix.extension.path }}
+        if: runner.os == 'macOS'
+      # Build the artifact exactly as the release does.
+      - run: make dist_rust EXTENSION_PATH=${{ matrix.extension.path }}
+        if: runner.os == 'macOS'
+
       - uses: codecov/codecov-action@v7
+        if: runner.os == 'Linux'
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           disable_search: true
