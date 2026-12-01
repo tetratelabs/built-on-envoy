@@ -47,6 +47,7 @@ comma := ,
 
 # Shared variables used by both this Makefile and the main Makefile.
 include Makefile.common
+include $(ROOT)/extensions/oci.mk
 LINT_BUILD_TAGS := $(BUILD_TAGS)
 # Option to build lite version of the loader. Overriding NAME to composer-lite makes the image
 # repository, OCI title, library name and cache directory all follow automatically.
@@ -166,8 +167,7 @@ install: build
 	mv lib$(NAME).so $(BOE_DATA_HOME)/extensions/dym/$(NAME)/$(VERSION)/lib$(NAME).so;
 	cp manifest.yaml $(BOE_DATA_HOME)/extensions/dym/$(NAME)/$(VERSION)/manifest.yaml;
 	if [ -f config.schema.json ]; then cp config.schema.json $(BOE_DATA_HOME)/extensions/dym/$(NAME)/$(VERSION)/config.schema.json; fi;
-	find . -mindepth 2 \( -name 'manifest.yaml' -o -name 'config.schema.json' \) \
-		-exec sh -c 'install -D "$$1" $(BOE_DATA_HOME)/extensions/dym/$(NAME)/$(VERSION)/metadatas/"$$1"' _ {} \;
+	$(call collect_metadata,.,$(BOE_DATA_HOME)/extensions/dym/$(NAME)/$(VERSION)/metadatas)
 	@echo "Installed to $(BOE_DATA_HOME)/extensions/dym/$(NAME)"
 
 # For single local platform build, we will add the OS and ARCH to the image tag to avoid confusion.
