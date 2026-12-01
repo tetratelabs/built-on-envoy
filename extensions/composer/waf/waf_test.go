@@ -2421,6 +2421,21 @@ func Test_TxReleasedEarlyOnLongLivedStreams(t *testing.T) {
 			},
 		},
 		{
+			// The response headers can arrive before the request body ends. The analysis is then
+			// not done yet, and the stream is released once the request body has been processed.
+			// This relies on isSSE being set before OnResponseHeaders returns in REQUEST_ONLY mode.
+			name:  "SSE in REQUEST_ONLY mode, response headers before the request body ends: released after the body",
+			mode:  "REQUEST_ONLY",
+			setup: expectTxMetrics, released: true,
+			drive: func(t *testing.T, p *wafPlugin) {
+				require.Equal(t, shared.HeadersStatusStop, p.OnRequestHeaders(sseReq(nil), false))
+				require.Equal(t, shared.HeadersStatusContinue, p.OnResponseHeaders(eventStream(), false))
+				require.NotNil(t, p.txContext, "the analysis is not done until the request body has been processed")
+				require.False(t, p.txDone)
+				require.Equal(t, shared.BodyStatusContinue, p.OnRequestBody(fake.NewFakeBodyBuffer([]byte("data")), true))
+			},
+		},
+		{
 			// No transaction metrics are emitted with the rule engine off.
 			name:     "SSE with the rule engine off: released after the response headers",
 			released: true,
@@ -2437,8 +2452,8 @@ func Test_TxReleasedEarlyOnLongLivedStreams(t *testing.T) {
 			setup: expectTxMetrics,
 			drive: func(t *testing.T, p *wafPlugin) {
 				require.Equal(t, shared.HeadersStatusContinue, p.OnRequestHeaders(sseReq(nil), true))
-				json := fake.NewFakeHeaderMap(map[string][]string{":status": {"200"}, "content-type": {"application/json"}})
-				require.Equal(t, shared.HeadersStatusContinue, p.OnResponseHeaders(json, false))
+				plain := fake.NewFakeHeaderMap(map[string][]string{":status": {"200"}, "content-type": {"application/json"}})
+				require.Equal(t, shared.HeadersStatusContinue, p.OnResponseHeaders(plain, false))
 			},
 		},
 	} {
