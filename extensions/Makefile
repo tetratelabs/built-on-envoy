@@ -55,9 +55,10 @@ LICENSE          := Apache-2.0
 HAS_GOLANG       := $(if $(strip $(shell find "$(EXTENSION_PATH)" -type f -name '*.go' -print -quit 2>/dev/null)),true,false)
 HAS_RUST         := $(if $(strip $(shell find "$(EXTENSION_PATH)" -type f -name '*.rs' -print -quit 2>/dev/null)),true,false)
 
-HUB    := $(or $(BOE_REGISTRY),$(OCI_REGISTRY)/built-on-envoy)
-IMAGE  := $(HUB)/extension-$(NAME):$(VERSION)$(IMAGE_NONCE)
-SOURCE := https://$(subst ghcr.io,github.com,$(HUB))
+HUB        := $(or $(BOE_REGISTRY),$(OCI_REGISTRY)/built-on-envoy)
+IMAGE_REPO := $(HUB)/extension-$(NAME)
+IMAGE      := $(IMAGE_REPO):$(VERSION)$(IMAGE_NONCE)
+SOURCE     := https://$(subst ghcr.io,github.com,$(HUB))
 
 # If the version of the image is a development one (ends with '-dev'), we will
 # add an additional 'dev' tag (without the version number) to make it easier to reference the
@@ -85,6 +86,8 @@ BASE_OCI_ANNOTATIONS := \
 # Artifact type annotations
 BINARY_ARTIFACT := --annotation "io.tetratelabs.built-on-envoy.extension.artifact=binary"
 SOURCE_ARTIFACT := --annotation "io.tetratelabs.built-on-envoy.extension.artifact=source"
+
+include $(ROOT)/extensions/oci.mk
 
 # Multi-platform OCI annotations (with index,manifest prefix, for binary artifacts)
 comma := ,
@@ -232,20 +235,49 @@ ifneq (,$(findstring $(comma),$(PLATFORMS)))
 else
   PUSH_ANNOTATIONS := $(BASE_OCI_ANNOTATIONS) $(BINARY_ARTIFACT)
 endif
-.PHONY: push_rust
-push_rust: create_builder
+
+# Native build of a Rust dynamic module for the host platform, with the exact file layout of the
+# published image. See oci.mk for the dist/push_platform/push_index flow.
+RUST_LIB_NAME := $(subst -,_,$(NAME))
+RUST_DIST_OUT := $(DIST_DIR)/extension-$(NAME)
+.PHONY: dist_rust
+dist_rust:
 	@test -n "$(RUST_VERSION)"
-	@echo "Building and pushing Rust extension image for platforms ($(PLATFORMS)): $(IMAGE)"
-	@docker buildx build \
-		--builder $(BUILDER_NAME) \
-		--platform=$(PLATFORMS) \
-		--output type=registry,oci-mediatypes=true$(registry_output) \
+	@echo "Building Rust extension $(NAME) for $(DIST_OS)/$(DIST_ARCH) into $(RUST_DIST_OUT)..."
+	rm -rf "$(RUST_DIST_OUT)"
+# Linux builds inside Dockerfile.rust rather than with the host toolchain: the library links
+# against the glibc of the build machine, so building on the (recent) CI runner would raise the
+# glibc it needs to load. The Debian bookworm based image keeps the published glibc baseline, and
+# the Dockerfile also bundles libgcc_s for distroless Envoy images. Docker cannot produce Mach-O
+# binaries, so darwin builds natively; MACOSX_DEPLOYMENT_TARGET (oci.mk) sets its minimum macOS.
+ifeq ($(DIST_OS),linux)
+	docker buildx build --platform=linux/$(DIST_ARCH) \
+		--output type=local,dest="$(RUST_DIST_OUT)" \
 		--provenance=false \
-		$(PUSH_ANNOTATIONS) \
-		--tag $(IMAGE) $(DEV_TAG) \
 		--build-arg RUST_VERSION="$(RUST_VERSION)" \
 		--build-arg EXTENSION_PATH="$(EXTENSION_PATH)" \
 		--file "$(ROOT)/extensions/Dockerfile.rust" "$(ROOT)"
+else
+	mkdir -p "$(RUST_DIST_OUT)"
+	cd "$(EXTENSION_PATH)" && cargo build --release --locked --target-dir ./target
+	cp "$(EXTENSION_PATH)/target/release/lib$(RUST_LIB_NAME).dylib" "$(RUST_DIST_OUT)/lib$(NAME).so"
+	cp "$(EXTENSION_PATH)/manifest.yaml" "$(RUST_DIST_OUT)/"
+	if [ -f "$(EXTENSION_PATH)/config.schema.json" ]; then cp "$(EXTENSION_PATH)/config.schema.json" "$(RUST_DIST_OUT)/"; fi
+	$(call collect_metadata,$(EXTENSION_PATH),$(RUST_DIST_OUT)/metadatas)
+endif
+
+RUST_PUSH_ANNOTATIONS := $(BASE_OCI_ANNOTATIONS) $(BINARY_ARTIFACT)
+
+.PHONY: push_platform_rust
+push_platform_rust:
+	$(OCI_PUSH) platform "$(RUST_DIST_OUT)" $(DIST_OS) $(DIST_ARCH) $(IMAGE_REPO) \
+		"$(DIGEST_DIR)/extension-$(NAME)/$(DIST_OS)-$(DIST_ARCH)" \
+		$(RUST_PUSH_ANNOTATIONS)
+
+.PHONY: push_index_rust
+push_index_rust:
+	$(OCI_PUSH) index $(IMAGE_REPO) $(INDEX_TAGS) "$(DIGEST_DIR)/extension-$(NAME)"/* \
+		$(RUST_PUSH_ANNOTATIONS)
 
 .PHONY: push_extproc
 push_extproc: create_builder

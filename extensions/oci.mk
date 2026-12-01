@@ -13,8 +13,11 @@
 #   2. push_platform: push that directory as a single-platform image (by digest) and write the digest
 #                     to $(DIGEST_DIR)/<name>/<os>-<arch>.
 #   3. push_index:    merge the digests in $(DIGEST_DIR)/<name> into the tagged multi-platform index.
-# Only the dist step differs by OS: Linux builds inside the extension's Dockerfile (for a stable
-# glibc baseline) and darwin builds with the native toolchain.
+# Only the dist step differs by OS. Linux builds inside the extension's Dockerfile: a native build
+# on the CI runner would link against the runner's newer glibc and raise the glibc the published
+# library requires, while the Debian bookworm based images keep a stable baseline (and Dockerfile.rust
+# bundles libgcc_s for distroless Envoy images). Darwin builds with the native toolchain, since
+# Docker cannot produce Mach-O binaries; MACOSX_DEPLOYMENT_TARGET pins its minimum macOS instead.
 
 # Platform of the artifacts built by dist: always the host platform, since builds are native.
 DIST_OS   := $(shell uname -s | tr '[:upper:]' '[:lower:]')
