@@ -113,7 +113,7 @@ DIST_OUT := $(DIST_DIR)/extension-$(NAME)
 .PHONY: dist
 dist:  ## Build the plugin for the host platform into $(DIST_OUT)
 	@echo "Building plugin $(NAME) for $(DIST_OS)/$(DIST_ARCH) into $(DIST_OUT)..."
-	rm -rf "$(DIST_OUT)"
+	rm -rf "$(DIST_OUT)" $(call digest_file,extension-$(NAME))
 # Linux builds inside the Dockerfile rather than with the host toolchain: cgo links against the
 # glibc of the build machine, so building on the (recent) CI runner would raise the glibc the
 # library needs to load. The Debian bookworm based image keeps the published glibc baseline, and
@@ -129,7 +129,7 @@ ifeq ($(DIST_OS),linux)
 		-f ./Dockerfile.plugin .
 else
 	mkdir -p "$(DIST_OUT)"
-	CGO_ENABLED=1 go build -trimpath -buildmode=plugin $(PLUGIN_BUILD_TAG) $(DARWIN_GO_LDFLAGS) -o "$(DIST_OUT)/plugin.so" ./$(EXTENSION_PATH)/standalone
+	$(DARWIN_CGO_ENV) CGO_ENABLED=1 go build -trimpath -buildmode=plugin $(PLUGIN_BUILD_TAG) -o "$(DIST_OUT)/plugin.so" ./$(EXTENSION_PATH)/standalone
 	cp ./$(EXTENSION_PATH)/manifest.yaml "$(DIST_OUT)/manifest.yaml"
 	cp ./manifest.yaml "$(DIST_OUT)/manifest-composer.yaml"
 	if [ -f ./$(EXTENSION_PATH)/config.schema.json ]; then cp ./$(EXTENSION_PATH)/config.schema.json "$(DIST_OUT)/"; fi
@@ -137,11 +137,10 @@ endif
 
 .PHONY: push_platform
 push_platform:  ## Push the output of dist as a single-platform image, by digest
-	$(OCI_PUSH) platform "$(DIST_OUT)" $(DIST_OS) $(DIST_ARCH) $(IMAGE_REPO) \
-		"$(DIGEST_DIR)/extension-$(NAME)/$(DIST_OS)-$(DIST_ARCH)" \
+	$(OCI_PUSH) platform "$(DIST_OUT)" $(DIST_OS) $(DIST_ARCH) $(IMAGE_REPO) $(call digest_file,extension-$(NAME)) \
 		$(PUSH_ANNOTATIONS)
 
 .PHONY: push_index
 push_index:  ## Merge the pushed platform images into the tagged multi-platform index
-	$(OCI_PUSH) index $(IMAGE_REPO) $(INDEX_TAGS) "$(DIGEST_DIR)/extension-$(NAME)"/* \
+	$(OCI_PUSH) index $(IMAGE_REPO) $(INDEX_TAGS) $(call index_digests,extension-$(NAME)) \
 		$(PUSH_ANNOTATIONS)

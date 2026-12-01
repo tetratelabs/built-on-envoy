@@ -181,7 +181,7 @@ DIST_OUT := $(DIST_DIR)/$(NAME)
 .PHONY: dist
 dist:  ## Build the library for the host platform into $(DIST_OUT)
 	@echo "Building $(NAME) for $(DIST_OS)/$(DIST_ARCH) into $(DIST_OUT)..."
-	rm -rf "$(DIST_OUT)"
+	rm -rf "$(DIST_OUT)" $(call digest_file,$(NAME))
 # Linux builds inside the Dockerfile rather than with the host toolchain: cgo links against the
 # glibc of the build machine, so building on the (recent) CI runner would raise the glibc the
 # library needs to load. The Debian bookworm based image keeps the published glibc baseline, and
@@ -197,7 +197,7 @@ ifeq ($(DIST_OS),linux)
 		-f ./Dockerfile .
 else
 	mkdir -p "$(DIST_OUT)"
-	CGO_ENABLED=1 go build -trimpath -buildmode=c-shared $(COMPOSER_BUILD_TAG) $(DARWIN_GO_LDFLAGS) -o "$(DIST_OUT)/lib$(NAME).so" ./main
+	$(DARWIN_CGO_ENV) CGO_ENABLED=1 go build -trimpath -buildmode=c-shared $(COMPOSER_BUILD_TAG) -o "$(DIST_OUT)/lib$(NAME).so" ./main
 	rm -f "$(DIST_OUT)/lib$(NAME).h"
 	cp manifest.yaml "$(DIST_OUT)/"
 	if [ -f config.schema.json ]; then cp config.schema.json "$(DIST_OUT)/"; fi
@@ -206,13 +206,12 @@ endif
 
 .PHONY: push_platform
 push_platform:  ## Push the output of dist as a single-platform image, by digest
-	$(OCI_PUSH) platform "$(DIST_OUT)" $(DIST_OS) $(DIST_ARCH) $(IMAGE_REPO) \
-		"$(DIGEST_DIR)/$(NAME)/$(DIST_OS)-$(DIST_ARCH)" \
+	$(OCI_PUSH) platform "$(DIST_OUT)" $(DIST_OS) $(DIST_ARCH) $(IMAGE_REPO) $(call digest_file,$(NAME)) \
 		$(PUSH_ANNOTATIONS)
 
 .PHONY: push_index
 push_index:  ## Merge the pushed platform images into the tagged multi-platform index
-	$(OCI_PUSH) index $(IMAGE_REPO) $(INDEX_TAGS) "$(DIGEST_DIR)/$(NAME)"/* \
+	$(OCI_PUSH) index $(IMAGE_REPO) $(INDEX_TAGS) $(call index_digests,$(NAME)) \
 		$(PUSH_ANNOTATIONS)
 
 # Package source code into an image and push it to the registry.

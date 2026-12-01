@@ -533,8 +533,6 @@ func TestComposerBundleExtension(t *testing.T) {
 		})
 }
 
-// runCmd runs name with args (in dir, if non-empty), logging the combined output and failing the
-// test on a non-zero exit.
 // publishNative builds a native extension artifact for the host platform and publishes it with the
 // release targets (dist, push_platform and push_index). The digests are kept in a test-specific
 // directory so that the index only references the image pushed by this test.
@@ -544,6 +542,8 @@ func publishNative(t *testing.T, dir string, makeArgs ...string) {
 	runCmd(t, dir, "make", append(args, "dist", "push_platform", "push_index")...)
 }
 
+// runCmd runs name with args (in dir, if non-empty), logging the combined output and failing the
+// test on a non-zero exit.
 func runCmd(t *testing.T, dir, name string, args ...string) {
 	t.Helper()
 	// #nosec G204 -- test-controlled command and args.

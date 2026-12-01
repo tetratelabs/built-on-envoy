@@ -46,21 +46,30 @@ sha256() {
 	fi
 }
 
-# make_layer <dist-dir> <out-tar>: writes a tar of the dist directory contents with the entries at
-# the root (no leading ./, like buildx layers), owned by root and without host-specific metadata.
+# make_layer <dist-dir> <out-tar> <work-dir>: writes a reproducible tar of the dist directory
+# contents: entries at the root (no leading ./, like buildx layers) in a stable order, owned by
+# root, with a fixed mtime (SOURCE_DATE_EPOCH, or 0) and without host-specific metadata. The same
+# dist contents always produce the same layer digest.
 make_layer() {
-	local dist=$1 out=$2
-	local entries
-	entries=$(cd "$dist" && ls -A)
-	[ -n "$entries" ] || { echo "error: $dist is empty" >&2; exit 1; }
+	local dist=$1 out=$2 work=$3
+	local root=$work/root list=$work/entries
+
+	[ -n "$(cd "$dist" && ls -A)" ] || { echo "error: $dist is empty" >&2; exit 1; }
+	# Normalize mtimes on a copy, since bsdtar (macOS) has no option to override them.
+	mkdir -p "$root"
+	cp -R "$dist"/. "$root"/
+	local stamp
+	stamp=$(TZ=UTC date -u -r "${SOURCE_DATE_EPOCH:-0}" +%Y%m%d%H%M.%S 2>/dev/null ||
+		TZ=UTC date -u -d "@${SOURCE_DATE_EPOCH:-0}" +%Y%m%d%H%M.%S)
+	find "$root" -exec env TZ=UTC touch -h -t "$stamp" {} +
+	(cd "$root" && find . -mindepth 1 | sed 's#^\./##' | LC_ALL=C sort) >"$list"
+
 	if tar --version 2>/dev/null | grep -q 'GNU tar'; then
-		# shellcheck disable=SC2086 # Word splitting is intended: one argument per entry.
-		(cd "$dist" && tar --sort=name --owner=0 --group=0 --numeric-owner -cf "$out" $entries)
+		(cd "$root" && tar --owner=0 --group=0 --numeric-owner --no-recursion -T "$list" -cf "$out")
 	else
 		# bsdtar (macOS): skip extended attributes and AppleDouble files.
-		# shellcheck disable=SC2086 # Word splitting is intended: one argument per entry.
-		(cd "$dist" && COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname '' --gname '' \
-			--no-xattrs --no-mac-metadata -cf "$out" $entries)
+		(cd "$root" && COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname '' --gname '' \
+			--no-xattrs --no-mac-metadata --no-recursion -T "$list" -cf "$out")
 	fi
 }
 
@@ -79,7 +88,7 @@ cmd_platform() {
 	# shellcheck disable=SC2064 # Expand now: work is local to this function.
 	trap "rm -rf '$work'" EXIT
 
-	make_layer "$dist" "$work/layer.tar"
+	make_layer "$dist" "$work/layer.tar" "$work"
 	local diff_id
 	diff_id="sha256:$(sha256 "$work/layer.tar")"
 	gzip -n -c "$work/layer.tar" >"$work/layer.tar.gz"

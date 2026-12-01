@@ -244,7 +244,7 @@ RUST_DIST_OUT := $(DIST_DIR)/extension-$(NAME)
 dist_rust:
 	@test -n "$(RUST_VERSION)"
 	@echo "Building Rust extension $(NAME) for $(DIST_OS)/$(DIST_ARCH) into $(RUST_DIST_OUT)..."
-	rm -rf "$(RUST_DIST_OUT)"
+	rm -rf "$(RUST_DIST_OUT)" $(call digest_file,extension-$(NAME))
 # Linux builds inside Dockerfile.rust rather than with the host toolchain: the library links
 # against the glibc of the build machine, so building on the (recent) CI runner would raise the
 # glibc it needs to load. The Debian bookworm based image keeps the published glibc baseline, and
@@ -270,13 +270,12 @@ RUST_PUSH_ANNOTATIONS := $(BASE_OCI_ANNOTATIONS) $(BINARY_ARTIFACT)
 
 .PHONY: push_platform_rust
 push_platform_rust:
-	$(OCI_PUSH) platform "$(RUST_DIST_OUT)" $(DIST_OS) $(DIST_ARCH) $(IMAGE_REPO) \
-		"$(DIGEST_DIR)/extension-$(NAME)/$(DIST_OS)-$(DIST_ARCH)" \
+	$(OCI_PUSH) platform "$(RUST_DIST_OUT)" $(DIST_OS) $(DIST_ARCH) $(IMAGE_REPO) $(call digest_file,extension-$(NAME)) \
 		$(RUST_PUSH_ANNOTATIONS)
 
 .PHONY: push_index_rust
 push_index_rust:
-	$(OCI_PUSH) index $(IMAGE_REPO) $(INDEX_TAGS) "$(DIGEST_DIR)/extension-$(NAME)"/* \
+	$(OCI_PUSH) index $(IMAGE_REPO) $(INDEX_TAGS) $(call index_digests,extension-$(NAME)) \
 		$(RUST_PUSH_ANNOTATIONS)
 
 .PHONY: push_extproc
