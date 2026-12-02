@@ -171,7 +171,7 @@ test-go:
 .PHONY: test-go-coverage
 test-go-coverage:
 	@mkdir -p ./$(EXTENSION_PATH)/out
-	@$(MAKE) test-go GO_TEST_ARGS="-coverprofile=./out/go-test-coverage.out \
+	@$(MAKE) test-go EXTENSION_PATH="$(EXTENSION_PATH)" GO_TEST_ARGS="-coverprofile=./out/go-test-coverage.out \
 		-covermode=atomic \
 		-coverpkg=github.com/tetratelabs/built-on-envoy/extensions/$(EXTENSION_PATH)/... \
 		-count=1 \
