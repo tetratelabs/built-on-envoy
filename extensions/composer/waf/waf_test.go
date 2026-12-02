@@ -7,6 +7,7 @@ package waf
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
 	"maps"
@@ -2329,6 +2330,14 @@ func Test_TxReleasedEarlyOnLongLivedStreams(t *testing.T) {
 	switchingProtocols := func() shared.HeaderMap {
 		return fake.NewFakeHeaderMap(map[string][]string{":status": {"101"}, "connection": {"Upgrade"}, "upgrade": {"websocket"}})
 	}
+	sseReq := func(extra map[string][]string) shared.HeaderMap {
+		m := map[string][]string{":authority": {"example.com:8080"}, ":method": {"GET"}, ":path": {"/events"}}
+		maps.Copy(m, extra)
+		return fake.NewFakeHeaderMap(m)
+	}
+	eventStream := func() shared.HeaderMap {
+		return fake.NewFakeHeaderMap(map[string][]string{":status": {"200"}, "content-type": {"text/event-stream"}})
+	}
 	// Times(1) (gomock default): a second emission would fail the test.
 	expectTxMetrics := func(h *mocks.MockHttpFilterHandle) {
 		h.EXPECT().IncrementCounterValue(shared.MetricID(1), uint64(1)).Return(shared.MetricsSuccess)
@@ -2343,6 +2352,8 @@ func Test_TxReleasedEarlyOnLongLivedStreams(t *testing.T) {
 		// then runs the callbacks that follow it, if any, before data starts flowing.
 		then     func(t *testing.T, p *wafPlugin)
 		released bool
+		// mode is the WAF mode, FULL when empty.
+		mode string
 	}{
 		{
 			name:  "upgrade: released after the response headers",
@@ -2368,10 +2379,8 @@ func Test_TxReleasedEarlyOnLongLivedStreams(t *testing.T) {
 			name:  "SSE: released after the response headers",
 			setup: expectTxMetrics, released: true,
 			drive: func(t *testing.T, p *wafPlugin) {
-				req := fake.NewFakeHeaderMap(map[string][]string{":authority": {"example.com:8080"}, ":method": {"GET"}, ":path": {"/events"}})
-				require.Equal(t, shared.HeadersStatusContinue, p.OnRequestHeaders(req, true))
-				resp := fake.NewFakeHeaderMap(map[string][]string{":status": {"200"}, "content-type": {"text/event-stream"}})
-				require.Equal(t, shared.HeadersStatusContinue, p.OnResponseHeaders(resp, false))
+				require.Equal(t, shared.HeadersStatusContinue, p.OnRequestHeaders(sseReq(nil), true))
+				require.Equal(t, shared.HeadersStatusContinue, p.OnResponseHeaders(eventStream(), false))
 			},
 		},
 		{
@@ -2397,6 +2406,54 @@ func Test_TxReleasedEarlyOnLongLivedStreams(t *testing.T) {
 			},
 			drive: func(t *testing.T, p *wafPlugin) {
 				require.Equal(t, shared.HeadersStatusStop, p.OnRequestHeaders(upgradeReq(map[string][]string{"x-block-test": {"block-me"}}), false))
+			},
+		},
+		{
+			// In REQUEST_ONLY mode the analysis is done after the request, and a response is
+			// only known to be SSE from its headers.
+			name:  "SSE in REQUEST_ONLY mode: released after the response headers",
+			mode:  "REQUEST_ONLY",
+			setup: expectTxMetrics, released: true,
+			drive: func(t *testing.T, p *wafPlugin) {
+				require.Equal(t, shared.HeadersStatusContinue, p.OnRequestHeaders(sseReq(nil), true))
+				require.NotNil(t, p.txContext, "the stream is not known to be long-lived before the response headers")
+				require.Equal(t, shared.HeadersStatusContinue, p.OnResponseHeaders(eventStream(), false))
+			},
+		},
+		{
+			// The response headers can arrive before the request body ends. The analysis is then
+			// not done yet, and the stream is released once the request body has been processed.
+			// This relies on isSSE being set before OnResponseHeaders returns in REQUEST_ONLY mode.
+			name:  "SSE in REQUEST_ONLY mode, response headers before the request body ends: released after the body",
+			mode:  "REQUEST_ONLY",
+			setup: expectTxMetrics, released: true,
+			drive: func(t *testing.T, p *wafPlugin) {
+				require.Equal(t, shared.HeadersStatusStop, p.OnRequestHeaders(sseReq(nil), false))
+				require.Equal(t, shared.HeadersStatusContinue, p.OnResponseHeaders(eventStream(), false))
+				require.NotNil(t, p.txContext, "the analysis is not done until the request body has been processed")
+				require.False(t, p.txDone)
+				require.Equal(t, shared.BodyStatusContinue, p.OnRequestBody(fake.NewFakeBodyBuffer([]byte("data")), true))
+			},
+		},
+		{
+			// No transaction metrics are emitted with the rule engine off.
+			name:     "SSE with the rule engine off: released after the response headers",
+			released: true,
+			drive: func(t *testing.T, p *wafPlugin) {
+				require.Equal(t, shared.HeadersStatusContinue, p.OnRequestHeaders(sseReq(map[string][]string{"x-engine-off": {"yes"}}), true))
+				require.NotNil(t, p.txContext, "the stream is not known to be long-lived before the response headers")
+				require.Equal(t, shared.HeadersStatusContinue, p.OnResponseHeaders(eventStream(), false))
+			},
+		},
+		{
+			// A response that is not SSE keeps its transaction until OnStreamComplete.
+			name:  "plain response in REQUEST_ONLY mode: not released early",
+			mode:  "REQUEST_ONLY",
+			setup: expectTxMetrics,
+			drive: func(t *testing.T, p *wafPlugin) {
+				require.Equal(t, shared.HeadersStatusContinue, p.OnRequestHeaders(sseReq(nil), true))
+				plain := fake.NewFakeHeaderMap(map[string][]string{":status": {"200"}, "content-type": {"application/json"}})
+				require.Equal(t, shared.HeadersStatusContinue, p.OnResponseHeaders(plain, false))
 			},
 		},
 	} {
@@ -2431,7 +2488,7 @@ func Test_TxReleasedEarlyOnLongLivedStreams(t *testing.T) {
 				tc.setup(h)
 			}
 
-			p, ok := newWAFFactory(t, ctrl, directives, "FULL").Create(h).(*wafPlugin)
+			p, ok := newWAFFactory(t, ctrl, directives, cmp.Or(tc.mode, "FULL")).Create(h).(*wafPlugin)
 			require.True(t, ok, "failed to cast plugin to wafPlugin")
 
 			tc.drive(t, p)

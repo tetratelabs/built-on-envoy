@@ -399,11 +399,16 @@ func (p *wafPlugin) OnResponseHeaders(headers shared.HeaderMap, endOfStream bool
 			"Response headers phase reached without a previously initialized context. Passing through")
 		return shared.HeadersStatusContinue
 	}
+	// A response is only known to be SSE from its headers, which can come after the WAF
+	// analysis is done (rule engine off, or phase 2 has run in request-only mode). Release
+	// such a stream here, as trackAndMarkTxDone does for any other long-lived stream.
+	p.isSSE = p.checkSSE(headers)
 	if p.txContext.IsRuleEngineOff() || p.mode == modeRequestOnly {
+		if p.txDone && p.isSSE && !p.txContext.IsInterrupted() {
+			p.releaseTransaction()
+		}
 		return shared.HeadersStatusContinue
 	}
-
-	p.isSSE = p.checkSSE(headers)
 
 	for _, header := range headers.GetAll() {
 		p.txContext.AddResponseHeader(header[0].ToString(), header[1].ToString())
