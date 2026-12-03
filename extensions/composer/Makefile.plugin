@@ -17,11 +17,6 @@ GO_TOOL    := go tool -modfile=$(ROOT)/tools/go.mod
 IMAGE_NONCE  ?=
 OCI_REGISTRY ?= ghcr.io/tetratelabs
 
-registry_output :=
-ifeq ($(BOE_REGISTRY_INSECURE),true)
-  registry_output := ",registry.insecure=true"
-endif
-
 # Default data home layout for boe
 BOE_DATA_HOME ?= $(HOME)/.local/share/boe
 
@@ -43,18 +38,10 @@ AUTHOR           := $(shell $(GO_TOOL) yq '.author' ./$(EXTENSION_PATH)/manifest
 COMPOSER_VERSION := $(VERSION)
 LICENSE          := Apache-2.0
 
-HUB    := $(OCI_REGISTRY)/built-on-envoy
-IMAGE  := $(HUB)/extension-$(NAME):$(VERSION)$(IMAGE_NONCE)
-SOURCE := https://$(subst ghcr.io,github.com,$(HUB))
-
-# If the version of the image is a development one (ends with '-dev'), we will
-# add an additional 'dev' tag (without the version number) to make it easier to reference the
-# last development version.
-# We still keep the versioned development tag because the `boe run` command relies on those when
-# using the `--dev` flag.
-# Strip the trailing ':<version>' tag from IMAGE (not every colon, so registry host:port is kept).
-DEV_LATEST := $(patsubst %:$(VERSION)$(IMAGE_NONCE),%,$(IMAGE)):dev
-DEV_TAG    := $(if $(filter %-dev,$(VERSION)),--tag $(DEV_LATEST))
+HUB        := $(OCI_REGISTRY)/built-on-envoy
+IMAGE_REPO := $(HUB)/extension-$(NAME)
+IMAGE      := $(IMAGE_REPO):$(VERSION)$(IMAGE_NONCE)
+SOURCE     := https://$(subst ghcr.io,github.com,$(HUB))
 
 ARCH := $(shell uname -m)
 ifeq ($(ARCH),x86_64)
@@ -81,24 +68,16 @@ BASE_OCI_ANNOTATIONS := \
 BINARY_ARTIFACT    := --annotation "io.tetratelabs.built-on-envoy.extension.artifact=binary"
 SOURCE_ARTIFACT    := --annotation "io.tetratelabs.built-on-envoy.extension.artifact=source"
 
-# Multi-platform OCI annotations (with index,manifest prefix, for binary artifacts)
+# Annotations of the published binary artifact, set on each platform manifest and on the index.
+PUSH_ANNOTATIONS := $(BASE_OCI_ANNOTATIONS) $(BINARY_ARTIFACT)
+
 comma := ,
-MULTI_OCI_ANNOTATIONS := \
-	$(subst --annotation ",--annotation "index$(comma)manifest:,$(BASE_OCI_ANNOTATIONS)) \
-	$(subst --annotation ",--annotation "index$(comma)manifest:,$(BINARY_ARTIFACT))
 
 # Shared variables used by both this Makefile and the main Makefile.
 include Makefile.common
+include $(ROOT)/extensions/oci.mk
 
 PLUGIN_BUILD_TAG := $(if $(BUILD_TAGS),-tags $(BUILD_TAGS))
-
-BUILDER_NAME := boe-builder
-.PHONY: create_builder
-create_builder:
-	@docker buildx inspect $(BUILDER_NAME) || \
-		docker buildx create --name $(BUILDER_NAME) \
-			--driver docker-container --driver-opt network=host \
-			--buildkitd-flags '--allow-insecure-entitlement network.host' --use
 
 .PHONY: build
 build:
@@ -128,26 +107,40 @@ build_image:
 		-t $(IMAGE)-linux-$(ARCH) \
 		-f ./Dockerfile.plugin .
 
-# For default push operation, we will also prefer to build a multi-platform image to support
-# both amd64 and arm64 architectures, and push it to the registry.
-PLATFORMS ?= linux/arm64,linux/amd64
-# index,manifest: annotations are only valid for multi-platform (OCI index) exports.
-ifneq (,$(findstring $(comma),$(PLATFORMS)))
-  PUSH_ANNOTATIONS := $(MULTI_OCI_ANNOTATIONS)
-else
-  PUSH_ANNOTATIONS := $(BASE_OCI_ANNOTATIONS) $(BINARY_ARTIFACT)
-endif
-.PHONY: push_image
-push_image: create_builder ## Build and push docker image for the plugin for cross-platform support
-	@echo "Building and pushing image..."
-	docker buildx build \
-		--builder $(BUILDER_NAME) \
-		--platform=$(PLATFORMS) \
-		--output type=registry,oci-mediatypes=true$(registry_output) \
+# Native build for the host platform, with the exact file layout of the published image.
+# See extensions/oci.mk for the dist/push_platform/push_index flow.
+DIST_OUT := $(DIST_DIR)/extension-$(NAME)
+.PHONY: dist
+dist:  ## Build the plugin for the host platform into $(DIST_OUT)
+	@echo "Building plugin $(NAME) for $(DIST_OS)/$(DIST_ARCH) into $(DIST_OUT)..."
+	rm -rf "$(DIST_OUT)" $(call digest_file,extension-$(NAME))
+# Linux builds inside the Dockerfile rather than with the host toolchain: cgo links against the
+# glibc of the build machine, so building on the (recent) CI runner would raise the glibc the
+# library needs to load. The Debian bookworm based image keeps the published glibc baseline, and
+# the Dockerfile stays the single definition of the Linux artifact. Docker cannot produce Mach-O
+# binaries, so darwin builds natively; MACOSX_DEPLOYMENT_TARGET (oci.mk) sets its minimum macOS.
+ifeq ($(DIST_OS),linux)
+	docker buildx build --platform=linux/$(DIST_ARCH) \
+		--output type=local,dest="$(DIST_OUT)" \
 		--provenance=false \
 		--build-arg EXTENSION_PATH=$(EXTENSION_PATH) \
 		--build-arg BUILD_TAG="$(PLUGIN_BUILD_TAG)" \
 		--build-arg GO_VERSION="$(GO_VERSION)" \
-		$(PUSH_ANNOTATIONS) \
-		--tag $(IMAGE) $(DEV_TAG) \
 		-f ./Dockerfile.plugin .
+else
+	mkdir -p "$(DIST_OUT)"
+	$(DARWIN_CGO_ENV) CGO_ENABLED=1 go build -trimpath -buildmode=plugin $(PLUGIN_BUILD_TAG) -o "$(DIST_OUT)/plugin.so" ./$(EXTENSION_PATH)/standalone
+	cp ./$(EXTENSION_PATH)/manifest.yaml "$(DIST_OUT)/manifest.yaml"
+	cp ./manifest.yaml "$(DIST_OUT)/manifest-composer.yaml"
+	if [ -f ./$(EXTENSION_PATH)/config.schema.json ]; then cp ./$(EXTENSION_PATH)/config.schema.json "$(DIST_OUT)/"; fi
+endif
+
+.PHONY: push_platform
+push_platform:  ## Push the output of dist as a single-platform image, by digest
+	$(OCI_PUSH) platform "$(DIST_OUT)" $(DIST_OS) $(DIST_ARCH) $(IMAGE_REPO) $(call digest_file,extension-$(NAME)) \
+		$(PUSH_ANNOTATIONS)
+
+.PHONY: push_index
+push_index:  ## Merge the pushed platform images into the tagged multi-platform index
+	$(OCI_PUSH) index $(IMAGE_REPO) $(INDEX_TAGS) $(call index_digests,extension-$(NAME)) \
+		$(PUSH_ANNOTATIONS)

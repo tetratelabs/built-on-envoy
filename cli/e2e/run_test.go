@@ -23,7 +23,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -457,15 +456,12 @@ func TestGoPluginLoaderRemoteExtension(t *testing.T) {
 	dataHome := t.TempDir()
 	t.Setenv("BOE_DATA_HOME", dataHome)
 
-	// Step 1: build the example Go plugin image for the local platform and push it to the local
-	// registry via the Makefile's push_image target. PLATFORMS=linux/<arch> selects a single-platform
-	// export, for which push_image emits manifest-level OCI annotations (no index annotations, which
-	// buildkit rejects for single-platform). The target pushes directly (--output type=registry), so
-	// no separate docker push is needed. It tags the image <HUB>/extension-<name>:<version>, with HUB
-	// derived from OCI_REGISTRY; BOE_REGISTRY_INSECURE (set above) makes the export insecure.
+	// Step 1: build the example Go plugin for the local platform and publish it to the local
+	// registry the same way releases do: dist builds it, push_platform pushes the single-platform
+	// image and push_index tags the multi-platform index as <HUB>/extension-<name>:<version>, with
+	// HUB derived from OCI_REGISTRY. BOE_REGISTRY_INSECURE (set above) makes the pushes use HTTP.
 	pluginRef := fmt.Sprintf("%s/built-on-envoy/extension-example-go:%s", testRegistry.Address, version)
-	runCmd(t, composerDir, "make", "-f", "Makefile.plugin", "push_image",
-		"PLATFORMS=linux/"+runtime.GOARCH,
+	publishNative(t, composerDir, "-f", "Makefile.plugin",
 		"EXTENSION_PATH=example",
 		"OCI_REGISTRY="+testRegistry.Address,
 	)
@@ -475,10 +471,7 @@ func TestGoPluginLoaderRemoteExtension(t *testing.T) {
 	// <registry>/composer:<version>). When the goplugin-loader runs in Step 3, boe downloads
 	// libcomposer.so from there into <dataHome>/extensions/dym/composer/<version>/libcomposer.so
 	// and resolves the embedded goplugin-loader manifest from the bundle's /metadatas.
-	runCmd(t, composerDir, "make", "push_image",
-		"PLATFORMS=linux/"+runtime.GOARCH,
-		"OCI_REGISTRY="+testRegistry.Address,
-	)
+	publishNative(t, composerDir, "OCI_REGISTRY="+testRegistry.Address)
 
 	// Step 3: run the goplugin-loader extension, pointing it at the pushed plugin image via
 	// the user-supplied URL.
@@ -516,11 +509,8 @@ func TestComposerBundleExtension(t *testing.T) {
 	testRegistry.Configure(t)
 	t.Setenv("BOE_DATA_HOME", t.TempDir())
 
-	// Build and push the full composer image (single platform) to the local registry.
-	runCmd(t, composerDir, "make", "push_image",
-		"PLATFORMS=linux/"+runtime.GOARCH,
-		"OCI_REGISTRY="+testRegistry.Address,
-	)
+	// Build and push the full composer image (host platform) to the local registry.
+	publishNative(t, composerDir, "OCI_REGISTRY="+testRegistry.Address)
 
 	// Run boe with the bundle-prefixed extension reference: composer/example-go.
 	// This downloads the full composer artifact keyed by the "composer" bundle name,
@@ -541,6 +531,15 @@ func TestComposerBundleExtension(t *testing.T) {
 		func(r *http.Response) bool {
 			return r.Header.Get("x-example-response-header") == "example-value"
 		})
+}
+
+// publishNative builds a native extension artifact for the host platform and publishes it with the
+// release targets (dist, push_platform and push_index). The digests are kept in a test-specific
+// directory so that the index only references the image pushed by this test.
+func publishNative(t *testing.T, dir string, makeArgs ...string) {
+	t.Helper()
+	args := append([]string{"DIGEST_DIR=" + t.TempDir()}, makeArgs...)
+	runCmd(t, dir, "make", append(args, "dist", "push_platform", "push_index")...)
 }
 
 // runCmd runs name with args (in dir, if non-empty), logging the combined output and failing the

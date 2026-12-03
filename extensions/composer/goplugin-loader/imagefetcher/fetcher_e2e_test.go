@@ -27,7 +27,7 @@ import (
 // The image must already be pushed to the registry before running this test.
 // For local testing with a plain HTTP registry at localhost:5000:
 //
-//	make -f Makefile.plugin push_image EXTENSION_PATH=example \
+//	make -f Makefile.plugin dist push_platform push_index EXTENSION_PATH=example \
 //	  OCI_REGISTRY=localhost:5000 BOE_REGISTRY_INSECURE=true
 //	TEST_BOE_REGISTRY=localhost:5000/built-on-envoy TEST_BOE_REGISTRY_INSECURE=true \
 //	  go test -tags e2e -v -timeout 1m ./goplugin/imagefetcher/
