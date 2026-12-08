@@ -380,7 +380,7 @@
       {
         "title": "SQL Injection Protection",
         "description": "The following example demonstrates how to run the WAF plugin with recommended OWASP CRS rules and test SQL\ninjection protection by sending a malicious payload that should be blocked by the WAF.\n\nBy default WAF is configured in `DetectionOnly` mode, which means it will only log detected attacks without\nblocking them. To enable active blocking, this example sets `SecRuleEngine On` in the configuration. It also\nsets `SecResponseBodyAccess Off` to disable response body inspection as it's not needed for the example.\nStandard request and response headers are omitted from the transcript.\n",
-        "code": "```sh\n# Terminal 1\nboe run --extension coraza-waf --envoy-version 1.38.0 --config '\n  {\n    \"directives\": [\n      \"Include @coraza.conf\",\n      \"SecRuleEngine On\",\n      \"SecResponseBodyAccess Off\",\n      \"Include @crs-setup.conf\",\n      \"Include @owasp_crs/*.conf\"\n    ]\n  }'\n```\n\n```sh\n# Terminal 2 (after Envoy is ready)\n# Try sending a SQL injection payload and see the request rejected.\ncurl --silent --show-error --verbose --user-agent boe-example --max-time 10 \\\n  --request POST --data '1%27%20ORDER%20BY%203--%2B' http://localhost:10000/post\n```\n\n```text\n\u003e POST /post HTTP/1.1\n...\n\u003c HTTP/1.1 403 Forbidden\n...\n\u003c\n```\n\u003c!-- stderr; Line endings: CRLF,LF,CRLF,LF,CRLF; Trailing whitespace: W3sibGluZSI6NCwidGV4dCI6IiAifV0= --\u003e\n",
+        "code": "```sh\n# Terminal 1\nboe run --extension coraza-waf --envoy-version 1.38.0 --config '\n  {\n    \"directives\": [\n      \"Include @coraza.conf\",\n      \"SecRuleEngine On\",\n      \"SecResponseBodyAccess Off\",\n      \"Include @crs-setup.conf\",\n      \"Include @owasp_crs/*.conf\"\n    ]\n  }'\n```\n\n```sh\n# Terminal 2 (after Envoy is ready)\n# Try sending a SQL injection payload and see the request rejected.\ncurl --silent --show-error --verbose --user-agent boe-example --max-time 10 \\\n  --data '1%27%20ORDER%20BY%203--%2B' http://localhost:10000/post\n```\n\n```text\n\u003e POST /post HTTP/1.1\n...\n\u003c HTTP/1.1 403 Forbidden\n...\n\u003c\n```\n\u003c!-- stderr; Line endings: CRLF,LF,CRLF,LF,CRLF; Trailing whitespace: W3sibGluZSI6NCwidGV4dCI6IiAifV0= --\u003e\n",
         "config": {
           "directives": [
             "Include @coraza.conf",
@@ -402,8 +402,6 @@
               "boe-example",
               "--max-time",
               "10",
-              "--request",
-              "POST",
               "--data",
               "1%27%20ORDER%20BY%203--%2B",
               "${PROXY_URL}/post"
@@ -415,7 +413,7 @@
       {
         "title": "CRS plugin from local filesystem",
         "description": "The following example demonstrates how to load a CRS plugin from the local filesystem and run the WAF plugin\nwith recommended OWASP CRS rules.\n\nIt first downloads a pinned revision of the WordPress rule exclusions plugin to a local file, enables blocking with\n`SecRuleEngine On`, and includes the downloaded plugin file. The same SQL injection\npayload that would normally be blocked is no longer blocked because the plugin excludes this specific attack\nvector.\nWith the default httpbin upstream, the forwarded WordPress path returns 404 rather than the WAF's 403.\nStandard headers and the upstream's HTML error body are omitted from the transcript.\n",
-        "code": "```sh\n# Terminal 1\n# Download the pinned WordPress rule exclusions plugin before starting WAF.\ncurl --fail --silent --show-error --location --max-time 30 \\\n  https://raw.githubusercontent.com/coreruleset/wordpress-rule-exclusions-plugin/25828bc20b745d6ec938920d6fe3e8a4aa049b8e/plugins/wordpress-rule-exclusions-before.conf \\\n  --output ./wordpress-plugin-before.conf\n```\n\n```sh\n# Start BOE in Terminal 1 after the pre-start commands complete.\nboe run --extension coraza-waf --envoy-version 1.38.0 --config '\n  {\n    \"directives\": [\n      \"Include @coraza.conf\",\n      \"SecRuleEngine On\",\n      \"SecResponseBodyAccess Off\",\n      \"Include @crs-setup.conf\",\n      \"Include ./wordpress-plugin-before.conf\",\n      \"Include @owasp_crs/*.conf\"\n    ]\n  }'\n```\n\n```sh\n# Terminal 2 (after Envoy is ready)\n# Send a WordPress request allowed by the plugin's rule exclusions.\ncurl --silent --show-error --verbose --user-agent boe-example --max-time 10 \\\n  --request POST --header 'Content-Type: application/json' --data \\\n  '{\"content\": \"SELECT * FROM users WHERE id=1\"}' \\\n  http://localhost:10000/wp-json/wp/v2/posts/1\n```\n\n```text\n...\n```\n\u003c!-- stdout; Line endings: LF --\u003e\n\n\n```text\n\u003e POST /wp-json/wp/v2/posts/1 HTTP/1.1\n...\n\u003c HTTP/1.1 404 Not Found\n...\n\u003c\n```\n\u003c!-- stderr; Line endings: CRLF,LF,CRLF,LF,CRLF; Trailing whitespace: W3sibGluZSI6NCwidGV4dCI6IiAifV0= --\u003e\n",
+        "code": "```sh\n# Terminal 1\n# Download the pinned WordPress rule exclusions plugin before starting WAF.\ncurl --fail --silent --show-error --location --max-time 30 \\\n  https://raw.githubusercontent.com/coreruleset/wordpress-rule-exclusions-plugin/25828bc20b745d6ec938920d6fe3e8a4aa049b8e/plugins/wordpress-rule-exclusions-before.conf \\\n  --output ./wordpress-plugin-before.conf\n```\n\n```sh\n# Start BOE in Terminal 1 after the pre-start commands complete.\nboe run --extension coraza-waf --envoy-version 1.38.0 --config '\n  {\n    \"directives\": [\n      \"Include @coraza.conf\",\n      \"SecRuleEngine On\",\n      \"SecResponseBodyAccess Off\",\n      \"Include @crs-setup.conf\",\n      \"Include ./wordpress-plugin-before.conf\",\n      \"Include @owasp_crs/*.conf\"\n    ]\n  }'\n```\n\n```sh\n# Terminal 2 (after Envoy is ready)\n# Send a WordPress request allowed by the plugin's rule exclusions.\ncurl --silent --show-error --verbose --user-agent boe-example --max-time 10 \\\n  --header 'Content-Type: application/json' --data \\\n  '{\"content\": \"SELECT * FROM users WHERE id=1\"}' \\\n  http://localhost:10000/wp-json/wp/v2/posts/1\n```\n\n```text\n...\n```\n\u003c!-- stdout; Line endings: LF --\u003e\n\n\n```text\n\u003e POST /wp-json/wp/v2/posts/1 HTTP/1.1\n...\n\u003c HTTP/1.1 404 Not Found\n...\n\u003c\n```\n\u003c!-- stderr; Line endings: CRLF,LF,CRLF,LF,CRLF; Trailing whitespace: W3sibGluZSI6NCwidGV4dCI6IiAifV0= --\u003e\n",
         "config": {
           "directives": [
             "Include @coraza.conf",
@@ -455,8 +453,6 @@
               "boe-example",
               "--max-time",
               "10",
-              "--request",
-              "POST",
               "--header",
               "Content-Type: application/json",
               "--data",
