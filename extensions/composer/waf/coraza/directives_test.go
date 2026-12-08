@@ -241,6 +241,43 @@ func TestCombinedDirectivesFS_CRSRulesLoaded(t *testing.T) {
 	require.Contains(t, ruleIDs, 959060) // from @owasp_crs/RESPONSE-959-BLOCKING-EVALUATION.conf
 }
 
+// Envoy writes its own logs to stdout and stderr. Coraza writes its debug and audit logs to the
+// stream directly, so the two writers can split each other's lines: the shipped files must not
+// send either log there.
+func TestShippedDirectives_NoLogToStandardStreams(t *testing.T) {
+	snap, err := crsregistry.Global.Freeze()
+	require.NoError(t, err)
+	shipped := map[string]fs.FS{"directives": customConfigsEmbed}
+	for _, e := range snap.Entries {
+		shipped["CRS "+e.Version.Version+" setup"] = e.Setup
+	}
+
+	var files int
+	for source, fsys := range shipped {
+		err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			content, err := fs.ReadFile(fsys, path)
+			if err != nil {
+				return err
+			}
+			files++
+			for i, line := range strings.Split(string(content), "\n") {
+				fields := strings.Fields(line)
+				if len(fields) < 2 || (!strings.EqualFold(fields[0], "SecDebugLog") && !strings.EqualFold(fields[0], "SecAuditLog")) {
+					continue
+				}
+				target := strings.Trim(fields[1], `"'`)
+				require.NotContains(t, []string{"/dev/stdout", "/dev/stderr"}, target, "%s: %s:%d: %s", source, path, i+1, line)
+			}
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	require.GreaterOrEqual(t, files, 1+len(snap.Entries))
+}
+
 // mustCRSBundles returns the registered CRS versions.
 func mustCRSBundles(t *testing.T) *crsBundleSet {
 	t.Helper()

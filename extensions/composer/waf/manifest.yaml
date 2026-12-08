@@ -58,6 +58,17 @@ longDescription: |
 
   To create custom rules, refer to the [SecLang reference docs](https://coraza.io/docs/seclang/).
 
+  ## Coraza logs
+
+  `@coraza.conf` sets `SecDebugLogLevel 3` and no `SecDebugLog`. Coraza's debug log then goes through the WAF's own
+  logger, next to the rule matches, and `SecDebugLogLevel` alone changes how much of it there is. To send it to a file
+  instead, add a directive after the include, e.g. `SecDebugLog /opt/coraza/var/log/debug.log`.
+
+  Do not point `SecAuditLog` at `/dev/stdout` or `/dev/stderr`, or `SecDebugLog` at `/dev/stdout`, when Envoy logs to
+  the same stream: Coraza writes to it directly, not through Envoy, and when the stream is a pipe, as container output
+  usually is, Coraza's records and Envoy's log lines can split each other. `SecDebugLog /dev/stderr` is the same as no
+  `SecDebugLog`: it goes through the WAF's logger.
+
   ## CRS version
 
   The optional `crs_version` setting selects which embedded OWASP CRS version is served under the CRS names above

@@ -7,9 +7,15 @@ package coraza
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/corazawaf/coraza/v3/debuglog"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/tetratelabs/built-on-envoy/extensions/composer/waf/logger"
 )
@@ -78,4 +84,77 @@ func TestGetOrCreateSharedWAFFromConfig(t *testing.T) {
 		require.ErrorContains(t, err, "failed to create WAF")
 		require.Nil(t, waf)
 	})
+}
+
+// Coraza logs "Transaction started" at debug level for every transaction.
+func TestNewWAF_DebugLog(t *testing.T) {
+	started := func(t *testing.T, directives string) []observer.LoggedEntry {
+		t.Helper()
+		// The observer is at Info, as the WAF logger is in production mode.
+		core, logs := observer.New(zapcore.InfoLevel)
+		waf, err := newWAF(directives, zap.New(core), mustCRSBundles(t).defaultBundle.fs)
+		require.NoError(t, err)
+		require.NoError(t, waf.NewTransaction().Close())
+		return logs.FilterMessageSnippet("Transaction started").All()
+	}
+
+	t.Run("SecDebugLogLevel alone logs through the WAF logger", func(t *testing.T) {
+		entries := started(t, "Include @coraza.conf\nSecDebugLogLevel 4")
+		require.Len(t, entries, 1)
+		require.Equal(t, zapcore.InfoLevel, entries[0].Level)
+		require.Contains(t, entries[0].Message, "tx_id=")
+		require.Equal(t, "debug", entries[0].ContextMap()["debug_level"])
+	})
+
+	t.Run("level of the shipped @coraza.conf", func(t *testing.T) {
+		require.Empty(t, started(t, "Include @coraza.conf"))
+	})
+
+	t.Run("no level set", func(t *testing.T) {
+		require.Empty(t, started(t, "SecRuleEngine On"))
+	})
+
+	t.Run("SecDebugLog /dev/stderr logs through the WAF logger too", func(t *testing.T) {
+		require.Len(t, started(t, "Include @coraza.conf\nSecDebugLog /dev/stderr\nSecDebugLogLevel 4"), 1)
+	})
+
+	t.Run("SecDebugLog sends it to the file instead", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "debug.log")
+		require.Empty(t, started(t, "Include @coraza.conf\nSecDebugLog "+path+"\nSecDebugLogLevel 4"))
+		content, err := os.ReadFile(filepath.Clean(path))
+		require.NoError(t, err)
+		require.Contains(t, string(content), "[DEBUG] Transaction started tx_id=")
+	})
+}
+
+func TestNewDebugLogger_Levels(t *testing.T) {
+	core, logs := observer.New(zapcore.InfoLevel)
+	l := newDebugLogger(zap.New(core))
+
+	l.Error().Msg("off until a level is set")
+	require.Zero(t, logs.Len())
+
+	l = l.WithLevel(debuglog.LevelTrace)
+	l.Error().Str("key", "value").Msg("error entry")
+	l.Warn().Msg("warn entry")
+	l.Info().Msg("info entry")
+	l.Debug().Msg("debug entry")
+	l.Trace().Msg("trace entry")
+
+	type entry struct {
+		level      zapcore.Level
+		message    string
+		debugLevel any
+	}
+	var got []entry
+	for _, e := range logs.All() {
+		got = append(got, entry{e.Level, e.Message, e.ContextMap()["debug_level"]})
+	}
+	require.Equal(t, []entry{
+		{zapcore.ErrorLevel, `error entry key="value"`, "error"},
+		{zapcore.WarnLevel, "warn entry", "warn"},
+		{zapcore.InfoLevel, "info entry", "info"},
+		{zapcore.InfoLevel, "debug entry", "debug"},
+		{zapcore.InfoLevel, "trace entry", "trace"},
+	}, got)
 }
