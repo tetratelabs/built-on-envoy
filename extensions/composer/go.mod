@@ -16,9 +16,8 @@ require (
 	github.com/corazawaf/coraza/v3 v3.8.1
 	github.com/crewjam/saml v0.6.3
 	github.com/docker/cli v29.10.1+incompatible
-	// This SDK is come from Envoy 1.39-dev but it's compatible with Envoy 1.38 because there is no API change
-	// between Envoy 1.38 and this SDK version.
-	github.com/envoyproxy/envoy/source/extensions/dynamic_modules v0.0.0-20260425100846-90594f45b3ed
+	// The SDK is at the Envoy v1.39.0 release commit, so minEnvoyVersion in manifest.yaml must be at least 1.39.0.
+	github.com/envoyproxy/envoy/source/extensions/dynamic_modules v0.0.0-20260714211746-8eea3285d6bd
 	github.com/getkin/kin-openapi v0.153.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/google/go-containerregistry v0.22.1

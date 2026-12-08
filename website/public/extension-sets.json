@@ -27,8 +27,8 @@
         "code": "boe run --extension example-go\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer"
   },

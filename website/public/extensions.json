@@ -48,8 +48,8 @@
         "code": "boe run --extension anthropic-messages-decoder \\\n  --test-upstream-host api.anthropic.com\n\ncurl -X POST http://localhost:10000/v1/messages \\\n  -H \"x-api-key: $ANTHROPIC_API_KEY\" \\\n  -H \"anthropic-version: 2023-06-01\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"model\": \"claude-sonnet-4-20250514\",\n    \"max_tokens\": 1024,\n    \"messages\": [\n      {\"role\": \"user\", \"content\": \"What is the weather in NYC?\"},\n      {\"role\": \"assistant\", \"content\": [\n        {\"type\": \"tool_use\", \"id\": \"toolu_abc\", \"name\": \"get_weather\", \"input\": {\"location\": \"NYC\"}}\n      ]},\n      {\"role\": \"user\", \"content\": [\n        {\"type\": \"tool_result\", \"tool_use_id\": \"toolu_abc\", \"content\": \"Sunny, 72F\"}\n      ]}\n    ]\n  }'\n\n# Request metadata (namespace: \"io.builtonenvoy.anthropic\"):\n# llm.model_name                                                         = \"claude-sonnet-4-20250514\"\n# llm.system                                                             = \"anthropic\"\n# llm.input_messages.count                                               = 3\n# llm.input_messages.0.message.role                                      = \"user\"\n# llm.input_messages.0.message.content                                   = \"What is the weather in NYC?\"\n# llm.input_messages.1.message.role                                      = \"assistant\"\n# llm.input_messages.1.message.tool_calls.count                          = 1\n# llm.input_messages.1.message.tool_calls.0.tool_call.id                 = \"toolu_abc\"\n# llm.input_messages.1.message.tool_calls.0.tool_call.function.name      = \"get_weather\"\n# llm.input_messages.1.message.tool_calls.0.tool_call.function.arguments = '{\"location\":\"NYC\"}'\n# llm.input_messages.2.message.role                                      = \"user\"\n# llm.tools.count                                                        = 0\n\n# Response metadata (when the model sends its final reply):\n# llm.output_messages.count                                              = 1\n# llm.output_messages.0.message.role                                     = \"assistant\"\n# llm.output_messages.0.message.content                                  = \"The weather in NYC is sunny and 72F.\"\n# llm.token_count.prompt                                                 = 85\n# llm.token_count.completion                                             = 14\n# llm.token_count.total                                                  = 99\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/anthropic-decoder",
     "configReferencePath": "/docs/reference/extensions#anthropic-messages-decoder"
@@ -116,8 +116,8 @@
         "code": "boe run --extension azure-content-safety --config '{\n  \"endpoint\": \"https://my-resource.cognitiveservices.azure.com\",\n  \"api_key\": {\"inline\": \"your-api-key-here\"},\n  \"fail_open\": true\n}'\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/azure-content-safety",
     "configReferencePath": "/docs/reference/extensions#azure-content-safety"
@@ -167,8 +167,8 @@
         "code": "boe run --extension bedrock-guardrails \\\n  --cluster bedrock.us-east-1.amazonaws.com:443 \\\n  --config '{\n  \"bedrock_timeoutms\": 20000,\n  \"bedrock_endpoint\": \"bedrock.us-east-1.amazonaws.com\",\n  \"bedrock_api_key\": \"YOUR_BEDROCK_API_KEY\",\n  \"bedrock_guardrails\": [\n    {\n      \"identifier\": \"xxxxxxx\",\n      \"version\": \"1\"\n    }\n  ]\n}'\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/bedrock-guardrails",
     "configReferencePath": "/docs/reference/extensions#bedrock-guardrails"
@@ -247,8 +247,8 @@
         "code": "boe run --extension cedar-auth --config '{\n  \"policy\": {\"file\": \"/tmp/policy.cedar\"},\n  \"principal_type\": \"User\",\n  \"principal_id_header\": \"x-user-id\",\n  \"metadata_namespaces\": [\"envoy.filters.http.jwt_authn\"]\n}'\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/cedar",
     "configReferencePath": "/docs/reference/extensions#cedar-auth"
@@ -302,8 +302,8 @@
         "code": "boe run --extension chat-completions-decoder \\\n  --test-upstream-host api.openai.com\n\ncurl -X POST http://localhost:10000/v1/chat/completions \\\n  -H \"Authorization: Bearer $OPENAI_APIKEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"model\": \"gpt-4o\",\n    \"messages\": [\n      {\"role\": \"user\", \"content\": \"What is the weather in NYC?\"},\n      {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [\n        {\"id\": \"call_abc\", \"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"arguments\": \"{\\\"location\\\":\\\"NYC\\\"}\"}}\n      ]},\n      {\"role\": \"tool\", \"content\": \"Sunny, 72F\"}\n    ]\n  }'\n\n# Request metadata (namespace: \"io.builtonenvoy.openai\"):\n# llm.model_name                                                         = \"gpt-4o\"\n# llm.system                                                             = \"openai\"\n# llm.input_messages.count                                               = 3\n# llm.input_messages.0.message.role                                      = \"user\"\n# llm.input_messages.0.message.content                                   = \"What is the weather in NYC?\"\n# llm.input_messages.1.message.role                                      = \"assistant\"\n# llm.input_messages.1.message.tool_calls.count                          = 1\n# llm.input_messages.1.message.tool_calls.0.tool_call.id                 = \"call_abc\"\n# llm.input_messages.1.message.tool_calls.0.tool_call.function.name      = \"get_weather\"\n# llm.input_messages.1.message.tool_calls.0.tool_call.function.arguments = '{\"location\":\"NYC\"}'\n# llm.input_messages.2.message.role                                      = \"tool\"\n# llm.input_messages.2.message.content                                   = \"Sunny, 72F\"\n# llm.tools.count                                                        = 0\n\n# Response metadata (namespace: \"io.builtonenvoy.openai\", when the model sends its final reply):\n# llm.output_messages.count                                              = 1\n# llm.output_messages.0.message.role                                     = \"assistant\"\n# llm.output_messages.0.message.content                                  = \"The weather in NYC is sunny and 72F.\"\n# llm.token_count.prompt                                                 = 85\n# llm.token_count.completion                                             = 14\n# llm.token_count.total                                                  = 99\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/chat-completions-decoder",
     "configReferencePath": "/docs/reference/extensions#chat-completions-decoder"
@@ -344,8 +344,8 @@
         "code": "boe run --extension cluster-router --config '\n  {\n    \"envoy_id\": \"envoy2\",\n    \"advertise_listen\": \"0.0.0.0:7002\",\n    \"peers\": [],\n    \"terminals\": [\"remote_svc\"],\n    \"poll_interval\": \"10s\",\n    \"stale_after\": \"60s\"\n  }'\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/cluster-router",
     "configReferencePath": "/docs/reference/extensions#cluster-router"
@@ -388,8 +388,8 @@
         "code": "# Retrieve the file\ncurl https://raw.githubusercontent.com/coreruleset/wordpress-rule-exclusions-plugin/refs/heads/master/plugins/wordpress-rule-exclusions-before.conf -o /tmp/wordpress-plugin-before.conf\n\n# Start WAF with recommended OWASP CRS rules, enforcement enabled, and loading the plugin file\nboe run --extension coraza-waf --config '\n  {\n    \"directives\": [\n      \"Include @coraza.conf\",\n      \"SecRuleEngine On\",\n      \"SecResponseBodyAccess Off\",\n      \"Include @crs-setup.conf\",\n      \"Include /tmp/wordpress-plugin-before.conf\",\n      \"Include @owasp_crs/*.conf\"\n    ]\n  }'\n\n# Try sending a SQL injection payload and see the request rejected\ncurl -v \"http://localhost:10000/wp-json/wp/v2/posts/1\" -X POST -H \"Content-Type: application/json\" --data '{\"content\": \"SELECT * FROM users WHERE id=1\"}'\n\n# The request is no longer blocked by the WAF as the rules in the plugin file are excluding the specific attack vector from being detected\n\u003c HTTP/1.1 404 Not Found\n\u003c date: Wed, 01 Apr 2026 13:10:33 GMT\n\u003c content-type: text/html\n\u003c content-length: 233\n\u003c server: envoy\n...\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/waf",
     "configReferencePath": "/docs/reference/extensions#coraza-waf"
@@ -425,8 +425,8 @@
         "code": "CONFIG=$(cat \u003c\u003c-END\n{\n  \"endpoints\": [\n    {\n      \"match\": {\n        \"prefix\": \"/\"\n      },\n      \"responses\": [\n        {\n          \"status\": 200,\n          \"resolution\": 1000,\n          \"distribution\": {\n            \"p0.0\": \"30ms\",\n            \"p100.0\": \"500ms\"\n          }\n        },\n        {\n          \"status\": 503,\n          \"resolution\": 10,\n          \"distribution\": {\n            \"p0.0\": \"3ms\",\n            \"p100.0\": \"5ms\"\n          }\n        }\n      ]\n    }\n  ]\n}\nEND\n)\nboe run \\\n    --extension dynamic-fault-injection \\\n    --log-level dynamic_modules:debug \\\n    --config \"${CONFIG}\"\n\n❯ curl -v http://localhost:10000/status/200\n\u003e GET /status/200 HTTP/1.1\n\u003e Host: localhost:10000\n\u003e User-Agent: curl/8.7.1\n\u003e Accept: */*\n\u003e\n\u003c HTTP/1.1 200 OK\n\u003c date: Fri, 02 Oct 2026 19:11:25 GMT\n\u003c content-type: text/html; charset=utf-8\n\u003c content-length: 0\n\u003c server: envoy\n\u003c access-control-allow-origin: *\n\u003c access-control-allow-credentials: true\n\u003c x-envoy-upstream-service-time: 113\n\u003c x-fault-injected-delay: 326.1ms\n\u003c x-fault-actual-upstream: 114.130167ms\n\u003c x-fault-added-delay: 211.969833ms\n\u003c x-fault-status: 200\n\u003c x-fault-upstream-status: 200\n\u003c x-fault-requests-in-flight: 0\n\n# About 1% of requests sample the 503 response instead and get a local reply\n❯ curl -v http://localhost:10000/status/200\n\u003e GET /status/200 HTTP/1.1\n\u003e Host: localhost:10000\n\u003e User-Agent: curl/8.7.1\n\u003e Accept: */*\n\u003e\n\u003c HTTP/1.1 503 Service Unavailable\n\u003c content-type: text/plain\n\u003c x-fault-injected: abort\n\u003c x-fault-injected-delay: 4ms\n\u003c x-fault-actual-upstream: 182.419083ms\n\u003c x-fault-status: 503\n\u003c x-fault-upstream-status: 200\n\u003c x-fault-requests-in-flight: 0\n\u003c content-length: 24\n\u003c date: Fri, 02 Oct 2026 19:12:39 GMT\n\u003c server: envoy\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/dynamic-fault-injection",
     "configReferencePath": "/docs/reference/extensions#dynamic-fault-injection"
@@ -496,8 +496,8 @@
         "code": "boe run --extension example-go\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/example"
   },
@@ -611,8 +611,8 @@
         "code": "boe run --extension file-server --config '{\n  \"path_mappings\": [\n    {\n      \"request_path_prefix\": \"/\",\n      \"file_path_prefix\": \"/var/www/default\"\n    },\n    {\n      \"request_path_prefix\": \"/docs\",\n      \"file_path_prefix\": \"/var/www/docs\"\n    }\n  ],\n  \"content_types\": {\n    \"html\": \"text/html\",\n    \"txt\": \"text/plain\"\n  },\n  \"directory_index_files\": [\"index.html\", \"index.txt\"]\n}'\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/file-server",
     "configReferencePath": "/docs/reference/extensions#file-server"
@@ -647,8 +647,8 @@
         "code": "boe run --extension goplugin-loader \\\n  --config '{\n    \"name\": \"my-plugin\",\n    \"url\": \"oci://ghcr.io/tetratelabs/built-on-envoy/extension-my-plugin:v1.0.0\"\n  }'\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/goplugin-loader",
     "configReferencePath": "/docs/reference/extensions#goplugin-loader"
@@ -802,8 +802,8 @@
         "code": "# Store the decrypted payload in the default \"io.builtonenvoy.jwe-decrypt\" namespace\nboe run --extension jwe-decrypt --config '{\n  \"private_key\": { \"file\": \"/path/to/private-key.pem\" },\n  \"algorithm\": \"RSA-OAEP\",\n  \"input_header\": \"X-JWE-Token\",\n  \"output_metadata\": { \"key\": \"jwe_decrypted_payload\" }\n}'\n\n# Store the decrypted payload in a custom namespace\nboe run --extension jwe-decrypt --config '{\n  \"private_key\": { \"file\": \"/path/to/private-key.pem\" },\n  \"input_header\": \"X-JWE-Token\",\n  \"output_metadata\": { \"namespace\": \"my-namespace\", \"key\": \"jwe_decrypted_payload\" }\n}'\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/jwe-decrypt",
     "configReferencePath": "/docs/reference/extensions#jwe-decrypt"
@@ -856,8 +856,8 @@
         "code": "boe run --extension llm-proxy \\\n  --config '{\n    \"llm_model_header\": \"x-llm-model\",\n    \"clear_route_cache\": true\n  }'\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/llm-proxy",
     "configReferencePath": "/docs/reference/extensions#llm-proxy"
@@ -1066,8 +1066,8 @@
         "code": "cat \u003e /tmp/policy.rego \u003c\u003c 'EOF'\npackage envoy.authz\n\nimport rego.v1\n\ndefault allow := false\n\n# Allow only requests where the body contains a valid \"role\" field.\nallow if {\n  input.body.role == \"admin\"\n}\nEOF\n\nboe run --extension opa --config '{\n  \"policies\": [{\"file\": \"/tmp/policy.rego\"}],\n  \"with_body\": true\n}'\n\n# Test with allowed body\ncurl -X POST -H \"Content-Type: application/json\" \\\n  -d '{\"role\": \"admin\"}' http://localhost:10000/api/resource\n# =\u003e 200 OK\n\n# Test with denied body\ncurl -X POST -H \"Content-Type: application/json\" \\\n  -d '{\"role\": \"guest\"}' http://localhost:10000/api/resource\n# =\u003e 403 Forbidden\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/opa",
     "configReferencePath": "/docs/reference/extensions#opa"
@@ -1119,8 +1119,8 @@
         "code": "boe run --extension openapi-validator --config '{\n  \"spec\": {\"file\": \"/path/to/openapi.yaml\"},\n  \"deny_response\": {\n    \"status\": 422,\n    \"body\": \"Request does not conform to API specification\",\n    \"headers\": {\"content-type\": \"text/plain\"}\n  }\n}'\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/openapi-validator",
     "configReferencePath": "/docs/reference/extensions#openapi-validator"
@@ -1192,8 +1192,8 @@
         "code": "boe run --extension openfga \\\n  --config '{\n    \"cluster\": \"openfga\",\n    \"openfga_host\": \"openfga.example.com\",\n    \"store_id\": \"YOUR_STORE_ID\",\n    \"user\": {\"header\": \"x-user-id\", \"prefix\": \"user:\"},\n    \"relation\": {\"value\": \"can_access\"},\n    \"object\": {\"header\": \"x-resource\", \"prefix\": \"document:\"},\n    \"callout_headers\": {\n      \"authorization\": \"Bearer YOUR_OPENFGA_API_TOKEN\"\n    }\n  }' \\\n  --cluster-insecure openfga.example.com:8080\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/openfga",
     "configReferencePath": "/docs/reference/extensions#openfga"
@@ -1297,8 +1297,8 @@
         "code": "# Start keycloack\ncurl -o docker-compose.yaml https://raw.githubusercontent.com/tetratelabs/built-on-envoy/refs/heads/main/extensions/composer/saml/demo/keycloak/docker-compose-remote.yaml\ndocker compose -f docker-compose.yaml up --wait\n\n# Download the IdP metadata\ncurl http://localhost:8080/realms/saml-demo/protocol/saml/descriptor -o idp-metadata.xml\n\n# Run the plugin\nboe run --extension saml --config '\n  {\n    \"entity_id\": \"http://localhost:10000\",\n    \"acs_path\": \"/saml/acs\",\n    \"idp_metadata_xml\": {\"file\": \"idp-metadata.xml\"},\n    \"attribute_headers\": {\n      \"email\": \"x-saml-email\",\n      \"Role\": \"x-saml-role\"\n    },\n    \"bypass_paths\": [\"/health\", \"/ready\", \"/status/409\"],\n  }'\n\n# Test the plugin in the browser and login as testuser/testpass and check how the headers are set\nopen http://localhost:10000/headers\n\n# Clear the session cookies and then open again the browser and check how authentication is bypassed\nopen http://localhost:10000/status/409\n\n# Cleanup keycloak\ndocker compose -f docker-compose.yaml down -v\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/saml",
     "configReferencePath": "/docs/reference/extensions#saml"
@@ -1401,8 +1401,8 @@
         "code": "# Start Keycloak\ncurl -o docker-compose.yaml https://raw.githubusercontent.com/tetratelabs/built-on-envoy/refs/heads/main/extensions/composer/token-exchange/demo/docker-compose.yaml\ncurl -o keycloak-realm.json https://raw.githubusercontent.com/tetratelabs/built-on-envoy/refs/heads/main/extensions/composer/token-exchange/demo/keycloak-realm.json\ncurl -o setup.sh https://raw.githubusercontent.com/tetratelabs/built-on-envoy/refs/heads/main/extensions/composer/token-exchange/demo/setup.sh\nchmod +x ./setup.sh\ndocker compose up --wait\n\n# Configure Keycloak for token exchange\n./setup.sh\n\n# Run the extension\nboe run --extension token-exchange \\\n  --config '{\n    \"cluster\": \"127.0.0.1:8080\",\n    \"token_exchange_url\": \"localhost:8080/realms/demo/protocol/openid-connect/token\",\n    \"client_id\": \"gateway\",\n    \"client_secret\": \"gateway-secret\",\n    \"audience\": \"httpbin\"\n  }' \\\n  --cluster-insecure 127.0.0.1:8080\n\n# Get a token as testuser and send it through Envoy\nTOKEN=$(curl -s http://localhost:8080/realms/demo/protocol/openid-connect/token \\\n  -d grant_type=password -d client_id=my-app -d client_secret=my-app-secret \\\n  -d username=testuser -d password=password | jq -r .access_token)\ncurl -s http://localhost:10000/headers -H \"Authorization: Bearer $TOKEN\" | jq .\n\n# Or use the automated script\ncurl -o run.sh https://raw.githubusercontent.com/tetratelabs/built-on-envoy/refs/heads/main/extensions/composer/token-exchange/demo/run.sh\nchmod +x ./run.sh\n./run.sh\n"
       }
     ],
-    "minEnvoyVersion": "1.38.0",
-    "maxEnvoyVersion": "1.39.0",
+    "minEnvoyVersion": "1.39.0",
+    "maxEnvoyVersion": "1.40.0",
     "composerVersion": "0.17.0-dev",
     "sourcePath": "composer/token-exchange",
     "configReferencePath": "/docs/reference/extensions#token-exchange"

@@ -860,6 +860,7 @@ func TestDynamicFaultInjectionUpstreamTimeIsSubtracted(t *testing.T) {
 // extension configured with the given JSON config. It returns the proxy port.
 func startDynamicFaultInjectionEnvoy(t *testing.T, config string) (proxyPort int) {
 	t.Helper()
+	internaltesting.SkipIfEnvoyNotSupportedByExtension(t, "composer")
 	ports := internaltesting.FreePorts(t, 2)
 	proxyPort, adminPort := ports[0], ports[1]
 
@@ -881,6 +882,7 @@ func startDynamicFaultInjectionEnvoyWithRoutes(t *testing.T, routes string) (pro
 
 func startDynamicFaultInjectionEnvoyWithRoutesAndUpstream(t *testing.T, routes, upstream string) (proxyPort int) {
 	t.Helper()
+	internaltesting.SkipIfEnvoyNotSupportedByExtension(t, "composer")
 	ports := internaltesting.FreePorts(t, 2)
 	proxyPort, adminPort := ports[0], ports[1]
 	moduleDir := t.TempDir()
