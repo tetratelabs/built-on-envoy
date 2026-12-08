@@ -143,6 +143,7 @@ type wafPlugin struct {
 	requestBodyProcessed  bool
 	responseBodyProcessed bool
 	authority             string
+	isGRPC                bool // the request is gRPC by Envoy's rule, see isGRPCRequest
 }
 
 func (p *wafPlugin) getSourceAddress() (string, int) {
@@ -237,6 +238,7 @@ func (p *wafPlugin) OnRequestHeaders(headers shared.HeaderMap, endOfStream bool)
 	} else {
 		p.authority = host
 	}
+	p.isGRPC = isGRPCRequest(headers)
 	p.initializeTransaction(headers)
 	// ModeResponseOnly (deprecated) still creates the transaction above so the
 	// response phase can run, but skips all request-phase rule evaluation.
@@ -795,12 +797,52 @@ func (p *wafPlugin) blockRequest(interruption *ctypes.Interruption, phase ctypes
 	}
 	p.handle.SetMetadata(p.metadataNamespace, metadataKeyBlockPhase, int(phase))
 
+	var headers [][2]string
+	if p.isGRPC {
+		// Envoy 1.40 and earlier send a dynamic module's local reply to a gRPC client with
+		// grpc-status 0 (OK), which envoyproxy/envoy#48565 fixes. Envoy keeps a grpc-status the
+		// reply already carries, so set the one Envoy would map the HTTP status to.
+		headers = [][2]string{{"grpc-status", strconv.Itoa(httpToGRPCStatus(status))}}
+	}
 	p.handle.SendLocalResponse(
 		uint32(status), //nolint:gosec // status is validated to be non-zero
-		nil,
+		headers,
 		nil,
 		reason,
 	)
+}
+
+// isGRPCRequest mirrors Envoy's Grpc::Common::isGrpcRequestHeaders: a :path and a content-type of
+// exactly application/grpc or application/grpc+<subtype>. application/grpc-web is not gRPC.
+func isGRPCRequest(headers shared.HeaderMap) bool {
+	if headers.GetOne(":path").ToUnsafeString() == "" {
+		return false
+	}
+	ct := headers.GetOne("content-type").ToUnsafeString()
+	const grpcCT = "application/grpc"
+	return strings.HasPrefix(ct, grpcCT) && (len(ct) == len(grpcCT) || ct[len(grpcCT)] == '+')
+}
+
+// httpToGRPCStatus mirrors Envoy's Grpc::Utility::httpToGrpcStatus, with a 200 kept as OK as
+// envoyproxy/envoy#48565 does, so a gRPC client sees the same status with and without that
+// change. It can be removed once the oldest supported Envoy has that change.
+func httpToGRPCStatus(status int) int {
+	switch status {
+	case 200:
+		return 0 // OK
+	case 400:
+		return 13 // INTERNAL
+	case 401:
+		return 16 // UNAUTHENTICATED
+	case 403:
+		return 7 // PERMISSION_DENIED
+	case 404:
+		return 12 // UNIMPLEMENTED
+	case 429, 502, 503, 504:
+		return 14 // UNAVAILABLE
+	default:
+		return 2 // UNKNOWN
+	}
 }
 
 // ExtensionName is the name of the extension that will be used in the `run` command to refer to this embedded plugin.

@@ -97,6 +97,47 @@ func TestWAFSmoke(t *testing.T) {
 		internaltesting.RequireEventuallyRequest(t, req, internaltesting.EqualStatus(403))
 	})
 
+	// Envoy answers a gRPC request's local reply with HTTP 200, and a gRPC client reads the result
+	// from grpc-status: a block must not arrive as 0 (OK). grpc-web is not gRPC for Envoy and keeps
+	// the plain 403. A block in the response phases (rules 103 and 104) is sent through Envoy's
+	// direct local reply, a different path from a request-phase block.
+	for _, tc := range []struct {
+		name          string
+		path          string
+		contentType   string
+		forbiddenBody string
+		status        int
+		grpcStatus    string
+	}{
+		{"block_grpc_request", "/admin", "application/grpc", "", http.StatusOK, "7"}, // PERMISSION_DENIED, Envoy's mapping of 403
+		{"block_grpc_web_request", "/admin", "application/grpc-web", "", http.StatusForbidden, ""},
+		{"block_grpc_response_headers", "/response-headers?pass=leak", "application/grpc", "", http.StatusOK, "7"},
+		{"block_grpc_response_body", "/anything", "application/grpc", "responsebodycode", http.StatusOK, "7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			url := fmt.Sprintf("http://localhost:%d%s", proxyPort, tc.path)
+			require.EventuallyWithT(t, func(c *assert.CollectT) {
+				// One empty gRPC message: no compression flag and a zero length.
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, strings.NewReader("\x00\x00\x00\x00\x00"))
+				if !assert.NoError(c, err) {
+					return
+				}
+				req.Header.Set("content-type", tc.contentType)
+				req.Header.Set("coraza-e2e", "ok")
+				if tc.forbiddenBody != "" {
+					req.Header.Set("forbidden-body-content", tc.forbiddenBody)
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if !assert.NoError(c, err) {
+					return
+				}
+				defer resp.Body.Close() // nolint:errcheck
+				assert.Equal(c, tc.status, resp.StatusCode)
+				assert.Equal(c, tc.grpcStatus, resp.Header.Get("grpc-status"))
+			}, time.Minute, 200*time.Millisecond)
+		})
+	}
+
 	// Envoy removes Transfer-Encoding before the WAF runs; the WAF derives it from the framing.
 	// Rules 105 and 106 follow the logic of CRS 920180 and 920171.
 	sendChunked := func(t *testing.T, method string, status int) {
