@@ -56,7 +56,7 @@ spec:
           volumes:
             - name: switchyard
               image:
-                reference: ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.0
+                reference: ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.2
                 pullPolicy: IfNotPresent
         container:
           volumeMounts:
@@ -87,12 +87,6 @@ spec:
           url: https://example.com/modules/libswitchyard.so
           sha256: <sha256 of the file>
 ```
-
-<Callout type="warning" title="Rust modules and distroless images">
-Rust modules link against `libgcc_s.so.1`, which distroless Envoy images, including Envoy Gateway's default image, do not
-have. Extension images that need it, such as switchyard, ship `libgcc_s.so.1` next to the module, and the module finds it
-there. Options 1 and 2 keep the two files together. With option 3, use an Envoy image that has `libgcc_s.so.1`.
-</Callout>
 
 ## Enabling the module
 

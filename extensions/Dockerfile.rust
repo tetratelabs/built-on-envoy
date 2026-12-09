@@ -27,8 +27,17 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY extensions/ ./extensions/
 WORKDIR /workspace/extensions/${EXTENSION_PATH}
 
+# Link libgcc statically. Rust asks the linker for gcc_s, which would make the module need libgcc_s.so.1
+# at load time, and distroless Envoy images, such as Envoy Gateway's default one, don't have it. A folder
+# holding only libgcc_s.a (a copy of libgcc_eh.a, the static unwinder) goes first on the search path, and
+# -lgcc adds the other helpers, so the module only needs glibc, like Envoy itself. These flags replace an
+# extension's [build] rustflags, so an extension should set its rustflags per target, which still apply.
+RUN mkdir -p /opt/static-libgcc && cp "$(gcc -print-file-name=libgcc_eh.a)" /opt/static-libgcc/libgcc_s.a
+
 # Build the Rust extension
-RUN cargo build --release --locked --target-dir ./target
+RUN cargo build --release --locked --target-dir ./target \
+    --config 'target.x86_64-unknown-linux-gnu.rustflags=["-L", "native=/opt/static-libgcc", "-C", "link-arg=-lgcc"]' \
+    --config 'target.aarch64-unknown-linux-gnu.rustflags=["-L", "native=/opt/static-libgcc", "-C", "link-arg=-lgcc"]'
 
 # Copy the library from Rust output (with underscores) to original name (with dashes)
 RUN mkdir -p /output
@@ -36,12 +45,16 @@ RUN ORIGINAL_NAME=$(grep "^name:" manifest.yaml | sed 's/[^:]*:[[:space:]]*//g' 
     RUST_LIB_NAME=$(echo "$ORIGINAL_NAME" | tr '-' '_'); \
     cp ./target/release/lib${RUST_LIB_NAME}.so /output/lib${ORIGINAL_NAME}.so
 
-# Distroless Envoy images, such as Envoy Gateway's default one, have no libgcc_s, which Rust links
-# against. Extensions that set an $ORIGIN RUNPATH get libgcc_s.so.1 next to the module, so the image
-# can be mounted (for example as a Kubernetes image volume) and loaded by any Envoy image.
-RUN if readelf -d /output/*.so | grep -q 'RUNPATH.*\$ORIGIN'; then \
-        cp "$(gcc -print-file-name=libgcc_s.so.1)" /output/; \
-    fi
+# Fail if the module needs any library besides glibc's, such as libgcc_s.so.1, so it can't ship and then
+# fail to load on distroless Envoy, which only has glibc.
+RUN set -e; ls /output/*.so > /dev/null; for so in /output/*.so; do \
+        readelf -d "$so" > /tmp/dynamic; nm -D --undefined-only "$so" > /tmp/undefined; \
+        extra=$(sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' /tmp/dynamic | \
+            grep -vE '^(libc|libm|libdl|libpthread|librt|ld-linux[a-z0-9_-]*)\.so\.[0-9.]+$' || true); \
+        if [ -n "$extra" ] || grep -q ' _Unwind_' /tmp/undefined; then \
+            echo "error: $so needs more than glibc: ${extra:-unresolved _Unwind_ symbols}" >&2; exit 1; \
+        fi; \
+    done
 
 # Collect all sub-extension manifest.yaml and config.schema.json files preserving their directory structure.
 RUN mkdir -p /metadatas; find . -mindepth 2 \( -name 'manifest.yaml' -o -name 'config.schema.json' \) \
@@ -52,7 +65,7 @@ FROM scratch AS final
 ARG EXTENSION_PATH
 
 # Copy the compiled library from builder
-COPY --from=builder /output/*.so* /
+COPY --from=builder /output/*.so /
 COPY --from=builder /workspace/extensions/${EXTENSION_PATH}/manifest.yaml /
 COPY --from=builder /metadatas/ /metadatas/
 # Use a wildcard to copy config.schema.json if it exists, since COPY will fail if the file does not exist and we want to
