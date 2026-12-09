@@ -27,8 +27,17 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY extensions/ ./extensions/
 WORKDIR /workspace/extensions/${EXTENSION_PATH}
 
+# Link the unwinder from libgcc statically. Rust asks the linker for gcc_s, which would make the module
+# need libgcc_s.so.1 at load time, and distroless Envoy images, such as Envoy Gateway's default one,
+# don't have it. A folder holding only libgcc_s.a (a copy of libgcc_eh.a) comes first on the search
+# path, so gcc_s resolves to the static unwinder and the module only needs glibc, like Envoy itself.
+# --config adds to the extension's own .cargo/config.toml rustflags instead of replacing them.
+RUN mkdir -p /opt/static-libgcc && cp "$(gcc -print-file-name=libgcc_eh.a)" /opt/static-libgcc/libgcc_s.a
+
 # Build the Rust extension
-RUN cargo build --release --locked --target-dir ./target
+RUN cargo build --release --locked --target-dir ./target \
+    --config 'target.x86_64-unknown-linux-gnu.rustflags=["-L", "native=/opt/static-libgcc"]' \
+    --config 'target.aarch64-unknown-linux-gnu.rustflags=["-L", "native=/opt/static-libgcc"]'
 
 # Copy the library from Rust output (with underscores) to original name (with dashes)
 RUN mkdir -p /output
@@ -36,11 +45,9 @@ RUN ORIGINAL_NAME=$(grep "^name:" manifest.yaml | sed 's/[^:]*:[[:space:]]*//g' 
     RUST_LIB_NAME=$(echo "$ORIGINAL_NAME" | tr '-' '_'); \
     cp ./target/release/lib${RUST_LIB_NAME}.so /output/lib${ORIGINAL_NAME}.so
 
-# Distroless Envoy images, such as Envoy Gateway's default one, have no libgcc_s, which Rust links
-# against. Extensions that set an $ORIGIN RUNPATH get libgcc_s.so.1 next to the module, so the image
-# can be mounted (for example as a Kubernetes image volume) and loaded by any Envoy image.
-RUN if readelf -d /output/*.so | grep -q 'RUNPATH.*\$ORIGIN'; then \
-        cp "$(gcc -print-file-name=libgcc_s.so.1)" /output/; \
+# Fail if a module still needs libgcc_s.so.1, so it can't ship and then fail to load on distroless Envoy.
+RUN if readelf -d /output/*.so | grep -q 'NEEDED.*libgcc_s'; then \
+        echo "error: $(ls /output/*.so) still needs libgcc_s.so.1" >&2; exit 1; \
     fi
 
 # Collect all sub-extension manifest.yaml and config.schema.json files preserving their directory structure.

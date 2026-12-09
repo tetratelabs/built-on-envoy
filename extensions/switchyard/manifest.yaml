@@ -79,7 +79,7 @@ longDescription: |
 
   The module is loaded from the extension image, mounted as a Kubernetes
   [image volume](https://kubernetes.io/docs/concepts/storage/volumes/#image) (enabled by default
-  since Kubernetes 1.35). The image also ships `libgcc_s.so.1`, which distroless Envoy images lack.
+  since Kubernetes 1.35).
 
   Your `AIGatewayRoute` needs a rule for each target model, as in any Agent Router setup. A rule for
   the virtual model is optional: it lists it in `/v1/models`.
