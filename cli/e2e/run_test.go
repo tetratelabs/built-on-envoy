@@ -120,8 +120,12 @@ func TestRustRemoteExtension(t *testing.T) {
 	// the data directory, and execute it from there.
 	ports := internaltesting.FreePorts(t, 2)
 	proxyPort := ports[0]
-	internaltesting.RunEnvoy(t, cliBin, proxyPort, ports[1], "--log-level",
-		"dynamic_modules:debug", "--extension", "ip-restriction",
+	internaltesting.RunEnvoy(t, cliBin, proxyPort, ports[1],
+		"--log-level", "dynamic_modules:debug",
+		// The minimum Envoy version of ip-restriction does not support the generated dynamic module config
+		// as we generate it by default.
+		"--envoy-version", "1.38.0",
+		"--extension", "ip-restriction",
 		"--config", `{"deny_addresses": ["192.168.1.50"]}`)
 
 	// Set X-Forwarded-For header to an IP address that should be denied by the ip-restriction extension.
