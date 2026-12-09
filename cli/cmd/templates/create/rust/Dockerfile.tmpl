@@ -28,10 +28,10 @@ WORKDIR /workspace
 # The extension source will be mounted at build time
 COPY . .
 
-# Link the unwinder from libgcc statically, so the module only needs glibc at load time and works on
-# distroless Envoy images, which have no libgcc_s.so.1. A linker wrapper puts a folder holding only
-# libgcc_s.a (a copy of libgcc_eh.a) first on the search path, so the gcc_s that Rust asks for
-# resolves to it. -lgcc stands in for the rest of what -lgcc_s brings in on Debian.
+# Link libgcc statically, so the module only needs glibc at load time and works on distroless Envoy
+# images, which have no libgcc_s.so.1. A linker wrapper puts a folder holding only libgcc_s.a (a copy
+# of libgcc_eh.a, the static unwinder) first on the search path, so the gcc_s that Rust asks for
+# resolves to it, and adds -lgcc for the other helpers.
 RUN mkdir -p /opt/static-libgcc && cp "$(gcc -print-file-name=libgcc_eh.a)" /opt/static-libgcc/libgcc_s.a && \
     printf '#!/bin/sh\nexec cc -L/opt/static-libgcc "$@" -lgcc\n' > /opt/static-libgcc/cc && chmod +x /opt/static-libgcc/cc
 ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/opt/static-libgcc/cc \

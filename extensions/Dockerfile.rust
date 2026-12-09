@@ -27,12 +27,11 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY extensions/ ./extensions/
 WORKDIR /workspace/extensions/${EXTENSION_PATH}
 
-# Link the unwinder from libgcc statically. Rust asks the linker for gcc_s, which would make the module
-# need libgcc_s.so.1 at load time, and distroless Envoy images, such as Envoy Gateway's default one,
-# don't have it. A linker wrapper puts a folder holding only libgcc_s.a (a copy of libgcc_eh.a) first on
-# the search path, so gcc_s resolves to the static unwinder and the module only needs glibc, like Envoy
-# itself. -lgcc stands in for the rest of what -lgcc_s brings in on Debian. The wrapper replaces any
-# linker an extension sets, but its rustflags still apply.
+# Link libgcc statically. Rust asks the linker for gcc_s, which would make the module need libgcc_s.so.1
+# at load time, and distroless Envoy images, such as Envoy Gateway's default one, don't have it. A linker
+# wrapper puts a folder holding only libgcc_s.a (a copy of libgcc_eh.a, the static unwinder) first on the
+# search path and adds -lgcc for the other helpers, so the module only needs glibc, like Envoy itself.
+# The wrapper replaces any linker an extension sets, but its rustflags still apply.
 RUN mkdir -p /opt/static-libgcc && cp "$(gcc -print-file-name=libgcc_eh.a)" /opt/static-libgcc/libgcc_s.a && \
     printf '#!/bin/sh\nexec cc -L/opt/static-libgcc "$@" -lgcc\n' > /opt/static-libgcc/cc && chmod +x /opt/static-libgcc/cc
 ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/opt/static-libgcc/cc \
