@@ -5,7 +5,7 @@
 
 module github.com/tetratelabs/built-on-envoy/extensions/composer
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/beevik/etree v1.8.1
