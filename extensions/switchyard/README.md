@@ -390,7 +390,7 @@ spec:
           volumes:
             - name: switchyard
               image:
-                reference: ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.1
+                reference: ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.2
         container:
           volumeMounts:
             - name: switchyard
@@ -402,20 +402,18 @@ spec:
 
 The example mounts the extension's OCI image as a Kubernetes
 [image volume](https://kubernetes.io/docs/concepts/storage/volumes/#image), which is enabled by
-default since Kubernetes 1.35. The image also contains `libgcc_s.so.1`, which the module needs and
-which distroless Envoy images, such as Envoy Gateway's default, do not have.
+default since Kubernetes 1.35.
 
 Without image volumes, build an Envoy image that contains the module and set it as the
 `envoyDeployment.container.image` of the `EnvoyProxy`:
 
 ```dockerfile
-FROM ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.1 AS switchyard
+FROM ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.2 AS switchyard
 FROM docker.io/envoyproxy/envoy:distroless-v1.39.1
-COPY --from=switchyard /libswitchyard.so /libgcc_s.so.1 /var/boe/extensions/switchyard/
+COPY --from=switchyard /libswitchyard.so /var/boe/extensions/switchyard/
 ```
 
-The module can also be served over HTTP and referenced with a `Remote` source and its SHA-256, but
-then `libgcc_s.so.1` must already be in the Envoy image.
+The module can also be served over HTTP and referenced with a `Remote` source and its SHA-256.
 
 ### Telemetry
 
