@@ -29,20 +29,27 @@ WORKDIR /workspace
 COPY . .
 
 # Link the unwinder from libgcc statically, so the module only needs glibc at load time and works on
-# distroless Envoy images, which have no libgcc_s.so.1. A folder holding only libgcc_s.a (a copy of
-# libgcc_eh.a) comes first on the search path, so the gcc_s that Rust asks for resolves to it.
-RUN mkdir -p /opt/static-libgcc && cp "$(gcc -print-file-name=libgcc_eh.a)" /opt/static-libgcc/libgcc_s.a
+# distroless Envoy images, which have no libgcc_s.so.1. A linker wrapper puts a folder holding only
+# libgcc_s.a (a copy of libgcc_eh.a) first on the search path, so the gcc_s that Rust asks for
+# resolves to it.
+RUN mkdir -p /opt/static-libgcc && cp "$(gcc -print-file-name=libgcc_eh.a)" /opt/static-libgcc/libgcc_s.a && \
+    printf '#!/bin/sh\nexec cc -L/opt/static-libgcc "$@"\n' > /opt/static-libgcc/cc && chmod +x /opt/static-libgcc/cc
+ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/opt/static-libgcc/cc \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/opt/static-libgcc/cc
 
 # Build the Rust extension
-RUN cargo build --release --target-dir ./target \
-    --config 'target.x86_64-unknown-linux-gnu.rustflags=["-L", "native=/opt/static-libgcc"]' \
-    --config 'target.aarch64-unknown-linux-gnu.rustflags=["-L", "native=/opt/static-libgcc"]'
+RUN cargo build --release --target-dir ./target
 
 # Copy the library from Rust output (with underscores) to original name (with dashes)
 RUN mkdir -p /output
 RUN ORIGINAL_NAME=$(grep "^name:" manifest.yaml | sed 's/[^:]*:[[:space:]]*//g' | tr -d '"'); \
     RUST_LIB_NAME=$(echo "$ORIGINAL_NAME" | tr '-' '_'); \
     cp ./target/release/lib${RUST_LIB_NAME}.so /output/lib${ORIGINAL_NAME}.so
+
+# Fail if the module still needs libgcc_s.so.1, so it can't ship and then fail to load on distroless Envoy.
+RUN if readelf -d /output/*.so | grep -q 'NEEDED.*libgcc_s'; then \
+        echo "error: $(ls /output/*.so) still needs libgcc_s.so.1" >&2; exit 1; \
+    fi
 
 # Final stage - minimal image with just the compiled library
 FROM scratch AS final
