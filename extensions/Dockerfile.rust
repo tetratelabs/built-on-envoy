@@ -46,11 +46,14 @@ RUN ORIGINAL_NAME=$(grep "^name:" manifest.yaml | sed 's/[^:]*:[[:space:]]*//g' 
     RUST_LIB_NAME=$(echo "$ORIGINAL_NAME" | tr '-' '_'); \
     cp ./target/release/lib${RUST_LIB_NAME}.so /output/lib${ORIGINAL_NAME}.so
 
-# Fail if a module still needs libgcc_s.so.1, so it can't ship and then fail to load on distroless Envoy.
+# Fail if the module needs any library besides glibc's, such as libgcc_s.so.1, so it can't ship and then
+# fail to load on distroless Envoy, which only has glibc.
 RUN set -e; ls /output/*.so > /dev/null; for so in /output/*.so; do \
         readelf -d "$so" > /tmp/dynamic; nm -D --undefined-only "$so" > /tmp/undefined; \
-        if grep -q 'NEEDED.*libgcc_s' /tmp/dynamic || grep -q ' _Unwind_' /tmp/undefined; then \
-            echo "error: $so still needs libgcc_s.so.1" >&2; exit 1; \
+        extra=$(sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' /tmp/dynamic | \
+            grep -vE '^(libc|libm|libdl|libpthread|librt|ld-linux[a-z0-9_-]*)\.so\.[0-9.]+$' || true); \
+        if [ -n "$extra" ] || grep -q ' _Unwind_' /tmp/undefined; then \
+            echo "error: $so needs more than glibc: ${extra:-unresolved _Unwind_ symbols}" >&2; exit 1; \
         fi; \
     done
 

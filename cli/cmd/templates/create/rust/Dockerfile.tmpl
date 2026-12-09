@@ -31,7 +31,8 @@ COPY . .
 # Link libgcc statically, so the module only needs glibc at load time and works on distroless Envoy
 # images, which have no libgcc_s.so.1. A linker wrapper puts a folder holding only libgcc_s.a (a copy
 # of libgcc_eh.a, the static unwinder) first on the search path, so the gcc_s that Rust asks for
-# resolves to it, and adds -lgcc for the other helpers.
+# resolves to it, and adds -lgcc for the other helpers. The wrapper replaces any linker set in
+# .cargo/config.toml, but rustflags set there still apply.
 RUN mkdir -p /opt/static-libgcc && cp "$(gcc -print-file-name=libgcc_eh.a)" /opt/static-libgcc/libgcc_s.a && \
     printf '#!/bin/sh\nexec cc -L/opt/static-libgcc "$@" -lgcc\n' > /opt/static-libgcc/cc && chmod +x /opt/static-libgcc/cc
 ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/opt/static-libgcc/cc \
@@ -46,11 +47,14 @@ RUN ORIGINAL_NAME=$(grep "^name:" manifest.yaml | sed 's/[^:]*:[[:space:]]*//g' 
     RUST_LIB_NAME=$(echo "$ORIGINAL_NAME" | tr '-' '_'); \
     cp ./target/release/lib${RUST_LIB_NAME}.so /output/lib${ORIGINAL_NAME}.so
 
-# Fail if the module still needs libgcc_s.so.1, so it can't ship and then fail to load on distroless Envoy.
+# Fail if the module needs any library besides glibc's, such as libgcc_s.so.1, so it can't ship and then
+# fail to load on distroless Envoy, which only has glibc.
 RUN set -e; ls /output/*.so > /dev/null; for so in /output/*.so; do \
         readelf -d "$so" > /tmp/dynamic; nm -D --undefined-only "$so" > /tmp/undefined; \
-        if grep -q 'NEEDED.*libgcc_s' /tmp/dynamic || grep -q ' _Unwind_' /tmp/undefined; then \
-            echo "error: $so still needs libgcc_s.so.1" >&2; exit 1; \
+        extra=$(sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' /tmp/dynamic | \
+            grep -vE '^(libc|libm|libdl|libpthread|librt|ld-linux[a-z0-9_-]*)\.so\.[0-9.]+$' || true); \
+        if [ -n "$extra" ] || grep -q ' _Unwind_' /tmp/undefined; then \
+            echo "error: $so needs more than glibc: ${extra:-unresolved _Unwind_ symbols}" >&2; exit 1; \
         fi; \
     done
 
