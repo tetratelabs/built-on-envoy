@@ -1073,7 +1073,7 @@ HTTP header field name.
 |---|---|
 | **Type** | `string` |
 | **Required** | Yes |
-| **Pattern** | `^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$` |
+| **Pattern** | ``^[!#$%&'*+\-.^_`\|~0-9A-Za-z]+$`` |
 
 [↑ Top](#) | [↑ Dynamic Fault Injection Configuration](#dynamic-fault-injection)
 
@@ -1713,7 +1713,7 @@ Maximum time to fetch the spec from the url, as a duration string (e.g. 10s). De
 |---|---|
 | **Type** | `string` |
 | **Required** | No |
-| **Pattern** | `^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$` |
+| **Pattern** | `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` |
 
 [↑ Top](#) | [↑ MCP OpenAPI Configuration](#mcp-openapi)
 
