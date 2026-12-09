@@ -29,17 +29,16 @@ WORKDIR /workspace
 COPY . .
 
 # Link libgcc statically, so the module only needs glibc at load time and works on distroless Envoy
-# images, which have no libgcc_s.so.1. A linker wrapper puts a folder holding only libgcc_s.a (a copy
-# of libgcc_eh.a, the static unwinder) first on the search path, so the gcc_s that Rust asks for
-# resolves to it, and adds -lgcc for the other helpers. The wrapper replaces any linker set in
-# .cargo/config.toml, but rustflags set there still apply.
-RUN mkdir -p /opt/static-libgcc && cp "$(gcc -print-file-name=libgcc_eh.a)" /opt/static-libgcc/libgcc_s.a && \
-    printf '#!/bin/sh\nexec cc -L/opt/static-libgcc "$@" -lgcc\n' > /opt/static-libgcc/cc && chmod +x /opt/static-libgcc/cc
-ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/opt/static-libgcc/cc \
-    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=/opt/static-libgcc/cc
+# images, which have no libgcc_s.so.1. A folder holding only libgcc_s.a (a copy of libgcc_eh.a, the
+# static unwinder) goes first on the search path, so the gcc_s that Rust asks for resolves to it, and
+# -lgcc adds the other helpers. These flags replace any [build] rustflags in .cargo/config.toml, so
+# set rustflags under [target.<triple>] instead.
+RUN mkdir -p /opt/static-libgcc && cp "$(gcc -print-file-name=libgcc_eh.a)" /opt/static-libgcc/libgcc_s.a
 
 # Build the Rust extension
-RUN cargo build --release --target-dir ./target
+RUN cargo build --release --target-dir ./target \
+    --config 'target.x86_64-unknown-linux-gnu.rustflags=["-L", "native=/opt/static-libgcc", "-C", "link-arg=-lgcc"]' \
+    --config 'target.aarch64-unknown-linux-gnu.rustflags=["-L", "native=/opt/static-libgcc", "-C", "link-arg=-lgcc"]'
 
 # Copy the library from Rust output (with underscores) to original name (with dashes)
 RUN mkdir -p /output
