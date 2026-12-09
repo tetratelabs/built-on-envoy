@@ -28,9 +28,9 @@ COPY extensions/ ./extensions/
 WORKDIR /workspace/extensions/${EXTENSION_PATH}
 
 # Link the unwinder from libgcc statically. Rust asks the linker for gcc_s, which would make the module
-# need libgcc_s.so.1 at load time, and distroless Envoy images, such as Envoy Gateway's default one,
-# don't have it. A folder holding only libgcc_s.a (a copy of libgcc_eh.a) comes first on the search
-# path, so gcc_s resolves to the static unwinder and the module only needs glibc, like Envoy itself.
+# need libgcc_s.so.1 at load time, and distroless Envoy images don't have it. A folder holding only
+# libgcc_s.a (a copy of libgcc_eh.a) comes first on the search path, so gcc_s resolves to the static
+# unwinder and the module only needs glibc, like Envoy itself.
 # --config adds to the extension's own .cargo/config.toml rustflags instead of replacing them.
 RUN mkdir -p /opt/static-libgcc && cp "$(gcc -print-file-name=libgcc_eh.a)" /opt/static-libgcc/libgcc_s.a
 
