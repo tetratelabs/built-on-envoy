@@ -1,0 +1,22 @@
+# Copyright Built On Envoy
+# SPDX-License-Identifier: Apache-2.0
+# The full text of the Apache license is available in the LICENSE file at
+# the root of the repo.
+
+name: Rust Dependency Scan
+
+on:
+  # Run nightly so new RustSec advisories against the locked dependencies show up as a failed run,
+  # even when no Rust code changes.
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch: {}
+
+jobs:
+  advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@cargo-deny
+      - run: cargo deny check advisories
