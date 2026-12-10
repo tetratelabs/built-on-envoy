@@ -10,8 +10,14 @@ import Callout from '../../components/Callout.astro';
 # Using the Dynamic Modules extensions in Production
 
 Built On Envoy already provides the extensions compiled as Envoy [Dynamic Modules](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/advanced/dynamic_modules)
-for `linux/amd64` and `linux/arm64`. Extensions are packaged as OCI artifacts in the
+for `linux/amd64` and `linux/arm64`, and for `darwin/arm64` (Apple Silicon Macs, macOS 13 or later) for local development.
+Extensions are packaged as OCI artifacts in the
 [Built On Envoy registry](https://github.com/orgs/tetratelabs/packages?repo_name=built-on-envoy).
+
+<Callout type="tip" title="Running on a Mac">
+`boe run` and `boe download` get the prebuilt `darwin/arm64` binaries on Apple Silicon Macs, so extensions no longer
+need to be compiled from source locally. The container image examples below use only the Linux platforms.
+</Callout>
 
 <ToC maxDepth="3"/>
 

@@ -57,8 +57,9 @@ RUN set -e; ls /output/*.so > /dev/null; for so in /output/*.so; do \
     done
 
 # Collect all sub-extension manifest.yaml and config.schema.json files preserving their directory structure.
-RUN mkdir -p /metadatas; find . -mindepth 2 \( -name 'manifest.yaml' -o -name 'config.schema.json' \) \
-    -exec sh -c 'install -D "$1" /metadatas/"$1"' _ {} \;
+# Keep in sync with collect_metadata in extensions/oci.mk.
+RUN mkdir -p /metadatas; find . -mindepth 2 \( -path './out/*' -o -path './target/*' \) -prune -o \( -name 'manifest.yaml' -o -name 'config.schema.json' \) \
+    -exec sh -c 'mkdir -p "$2/$(dirname "$1")" && cp "$1" "$2/$1"' _ {} /metadatas \;
 
 # Final stage - minimal image with just the compiled library
 FROM scratch AS final

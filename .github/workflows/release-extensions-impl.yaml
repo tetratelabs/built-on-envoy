@@ -18,19 +18,202 @@ on:
             [{"name":"composer","type":"go","path":"composer"}]
         required: true
         type: string
+      nonce:
+        description: 'Optional nonce to append to the image tags for uniqueness.'
+        required: false
+        type: string
+        default: ''
 
 env:
   OCI_REGISTRY: ghcr.io/tetratelabs
+  IMAGE_NONCE: ${{ inputs.nonce }}
 
 jobs:
-  release-extensions:
+  # Native artifacts (Rust dynamic modules, composer and its Go plugins) are built on a native runner
+  # per platform and merged into a multi-platform index. Everything else is released as before.
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      native: ${{ steps.split.outputs.native }}
+      other: ${{ steps.split.outputs.other }}
+    steps:
+      - name: Split native and other extensions
+        id: split
+        env:
+          EXTENSIONS: ${{ inputs.extensions }}
+        run: |
+          native=$(jq -c '[.[] | select(.type == "rust" or .name == "composer")]' <<<"$EXTENSIONS")
+          other=$(jq -c '[.[] | select((.type == "rust" or .name == "composer") | not)]' <<<"$EXTENSIONS")
+          echo "Native extensions: $native"
+          echo "Other extensions: $other"
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+          echo "other=$other" >> "$GITHUB_OUTPUT"
+
+  # Builds each native extension on each platform and pushes a single-platform image, by digest.
+  build-native:
+    needs: prepare
+    if: needs.prepare.outputs.native != '[]'
+    # Linux runners use versioned labels on the same Ubuntu version (there is no 'latest' alias for
+    # arm64 Linux), so bump them together. macos-latest is Apple Silicon and can float, because
+    # MACOSX_DEPLOYMENT_TARGET fixes the oldest macOS the binaries support.
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.prepare.outputs.native) }}
+        # Keep in sync with INDEX_PLATFORMS in publish-native.
+        platform:
+          - { os: linux, arch: amd64, runner: ubuntu-26.04 }
+          - { os: linux, arch: arm64, runner: ubuntu-26.04-arm }
+          - { os: darwin, arch: arm64, runner: macos-latest }
+    steps:
+      # Don't keep the token in the git config: on macOS the builds run on the host.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Go plugins only load in a composer built with the exact same Go version, so every platform
+      # builds composer and its plugins with the Go version of the composer module (Linux passes it
+      # to the Dockerfiles). The Go tools (yq, oras) also run with it.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: extensions/composer/go.mod
+          cache-dependency-path: |
+            tools/go.sum
+            extensions/composer/go.sum
+      # Linux artifacts are built inside the extension Dockerfiles, for a stable glibc baseline.
+      - uses: docker/setup-buildx-action@v4
+        if: runner.os == 'Linux'
+      - uses: ./.github/actions/setup-rust
+        if: runner.os == 'macOS' && matrix.extension.type == 'rust'
+
+      # Build everything before logging in, so the build (and third-party build scripts, which run
+      # on the host on macOS) never runs while the registry credentials are on disk.
+      - name: Build Rust extension
+        if: matrix.extension.type == 'rust'
+        env:
+          EXTENSION_PATH: ${{ matrix.extension.path }}
+        run: make -C extensions dist_rust
+
+      - name: Build Composer, Composer Lite and plugins
+        if: matrix.extension.name == 'composer'
+        run: |
+          make -C extensions/composer dist
+          make -C extensions/composer dist COMPOSER_LITE=true
+          make -C extensions/composer dist_plugins
+
+      - name: Log in to GHCR
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          go tool -modfile=tools/go.mod oras login ghcr.io -u "$GHCR_USER" --password-stdin <<<"$GHCR_TOKEN"
+
+      - name: Push Rust extension
+        if: matrix.extension.type == 'rust'
+        env:
+          EXTENSION_PATH: ${{ matrix.extension.path }}
+        run: make -C extensions push_platform_rust
+
+      - name: Push Composer, Composer Lite and plugins
+        if: matrix.extension.name == 'composer'
+        run: |
+          make -C extensions/composer push_platform
+          make -C extensions/composer push_platform COMPOSER_LITE=true
+          make -C extensions/composer push_platform_plugins
+
+      - name: Log out of GHCR
+        if: always()
+        run: go tool -modfile=tools/go.mod oras logout ghcr.io || true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          # '--' separates the extension path, so the download pattern of one extension never
+          # matches another one whose path starts with the same name.
+          name: digests--${{ matrix.extension.path }}--${{ matrix.platform.os }}-${{ matrix.platform.arch }}
+          path: out/digests/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Merges the per-platform images of each native extension into the tagged multi-platform index.
+  # It runs even if some build-native legs failed, so a broken build of one extension does not block
+  # the release of the others: INDEX_PLATFORMS makes push_index fail for an extension that is
+  # missing the digest of any platform, instead of publishing a partial index.
+  publish-native:
+    needs: [prepare, build-native]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.native != '[]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Every platform in the build-native matrix (<os>-<arch>). Keep them in sync.
+      INDEX_PLATFORMS: linux-amd64 linux-arm64 darwin-arm64
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJson(needs.prepare.outputs.native) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: extensions/composer/go.mod
+          cache-dependency-path: tools/go.sum
+      - uses: docker/setup-buildx-action@v4
+      # Used by both oras and docker (to push the source code images).
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io/tetratelabs
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: digests--${{ matrix.extension.path }}--*
+          path: out/digests/
+          merge-multiple: true
+
+      - name: Publish Rust extension
+        if: matrix.extension.type == 'rust'
+        env:
+          EXTENSION_PATH: ${{ matrix.extension.path }}
+        run: make -C extensions push_index_rust push_code
+
+      # Plugins are published first: they are inert until the matching composer is published, while
+      # a composer published without its plugins would fail to load the previous ones (Go plugins only
+      # load in a composer built with the exact same toolchain).
+      - name: Publish Composer plugins
+        if: matrix.extension.name == 'composer'
+        run: make -C extensions/composer push_index_plugins
+
+      - name: Publish Composer
+        if: matrix.extension.name == 'composer'
+        run: make -C extensions/composer push_index
+
+      - name: Publish Composer Lite
+        if: matrix.extension.name == 'composer'
+        env:
+          COMPOSER_LITE: true
+        run: make -C extensions/composer push_index
+
+      - name: Push Composer source code
+        if: matrix.extension.name == 'composer'
+        run: make -C extensions/composer push_code
+
+  release-other:
+    needs: prepare
+    if: needs.prepare.outputs.other != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     strategy:
       matrix:
-        extension: ${{ fromJson(inputs.extensions) }}
+        extension: ${{ fromJson(needs.prepare.outputs.other) }}
       fail-fast: false
     steps:
       - uses: actions/checkout@v7
@@ -43,14 +226,6 @@ jobs:
           registry: ghcr.io/tetratelabs
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Release Rust Extension
-        if: matrix.extension.type == 'rust'
-        env:
-          EXTENSION_PATH: ${{ matrix.extension.path }}
-        run: |
-          echo "Releasing Rust extension: ${{ matrix.extension.name }}"
-          make -C extensions push_rust push_code
 
       - name: Release Lua Extension
         if: matrix.extension.type == 'lua'
@@ -75,23 +250,3 @@ jobs:
         run: |
           echo "Releasing Wasm extension: ${{ matrix.extension.name }}"
           make -C extensions push_wasm push_code
-
-      - name: Release Composer
-        if: matrix.extension.name == 'composer'
-        run: |
-          echo "Releasing Composer extension"
-          make -C extensions/composer push_image
-
-      - name: Release Composer Lite
-        if: matrix.extension.name == 'composer'
-        env:
-          COMPOSER_LITE: true
-        run: make -C extensions/composer push_image
-
-      - name: Push Composer source code
-        if: matrix.extension.name == 'composer'
-        run: make -C extensions/composer push_code
-
-      - name: Push Composer plugins
-        if: matrix.extension.name == 'composer'
-        run: make -C extensions/composer push_plugins
