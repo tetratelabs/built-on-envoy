@@ -123,6 +123,7 @@ ifeq ($(DIST_OS),linux)
 	docker buildx build --platform=linux/$(DIST_ARCH) \
 		--output type=local,dest="$(DIST_OUT)" \
 		--provenance=false \
+		$(DIST_BUILDX_FLAGS) \
 		--build-arg EXTENSION_PATH=$(EXTENSION_PATH) \
 		--build-arg BUILD_TAG="$(PLUGIN_BUILD_TAG)" \
 		--build-arg GO_VERSION="$(GO_VERSION)" \
@@ -130,6 +131,7 @@ ifeq ($(DIST_OS),linux)
 else
 	mkdir -p "$(DIST_OUT)"
 	$(DARWIN_CGO_ENV) CGO_ENABLED=1 go build -trimpath -buildmode=plugin $(PLUGIN_BUILD_TAG) -o "$(DIST_OUT)/plugin.so" ./$(EXTENSION_PATH)/standalone
+	@$(call check_darwin_libs,$(DIST_OUT)/plugin.so)
 	cp ./$(EXTENSION_PATH)/manifest.yaml "$(DIST_OUT)/manifest.yaml"
 	cp ./manifest.yaml "$(DIST_OUT)/manifest-composer.yaml"
 	if [ -f ./$(EXTENSION_PATH)/config.schema.json ]; then cp ./$(EXTENSION_PATH)/config.schema.json "$(DIST_OUT)/"; fi

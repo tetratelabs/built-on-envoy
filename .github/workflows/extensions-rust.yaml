@@ -35,6 +35,9 @@ jobs:
           cache-dependency-path: tools/go.sum
       - uses: docker/setup-buildx-action@v4
         if: runner.os == 'Linux'
+      # Exposes the cache service to the buildx gha cache used by dist_rust.
+      - uses: crazy-max/ghaction-github-runtime@v4
+        if: runner.os == 'Linux'
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@cargo-llvm-cov
         if: runner.os == 'Linux'
@@ -50,7 +53,11 @@ jobs:
         if: runner.os != 'Linux'
 
       # Build the release artifact exactly as the release does, on every platform.
+      # On Linux, reuse the toolchain and dependency layers of Dockerfile.rust across runs.
       - run: make dist_rust EXTENSION_PATH=${{ matrix.extension.path }}
+        env:
+          DIST_BUILDX_FLAGS: >-
+            ${{ runner.os == 'Linux' && format('--cache-from type=gha,scope=rust-{0} --cache-to type=gha,mode=max,scope=rust-{0}', matrix.extension.path) || '' }}
 
       - uses: codecov/codecov-action@v7
         if: runner.os == 'Linux'

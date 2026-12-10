@@ -254,18 +254,24 @@ ifeq ($(DIST_OS),linux)
 	docker buildx build --platform=linux/$(DIST_ARCH) \
 		--output type=local,dest="$(RUST_DIST_OUT)" \
 		--provenance=false \
+		$(DIST_BUILDX_FLAGS) \
 		--build-arg RUST_VERSION="$(RUST_VERSION)" \
 		--build-arg EXTENSION_PATH="$(EXTENSION_PATH)" \
 		--file "$(ROOT)/extensions/Dockerfile.rust" "$(ROOT)"
 else
 	mkdir -p "$(RUST_DIST_OUT)"
+# The linker records the build path as the library's own install name; set it to the file name, as
+# Go does for composer, so the binary doesn't depend on the machine it was built on. `cargo rustc`
+# passes the flag to the final library only, so dependencies are built as with `cargo build`.
 # Panic messages embed the source paths of the dependencies and the standard library, which live
 # under the cargo home and the toolchain of the build machine; remap them to fixed paths. They are
 # set per target with --config rather than RUSTFLAGS, since RUSTFLAGS would replace the extension's
 # own .cargo/config.toml rustflags instead of adding to them (as Dockerfile.rust does for Linux).
-	cd "$(EXTENSION_PATH)" && cargo build --release --locked --target-dir ./target \
-		--config "target.$$(rustc -vV | sed -n 's/^host: //p').rustflags=[\"--remap-path-prefix=$${CARGO_HOME:-$$HOME/.cargo}=/cargo\", \"--remap-path-prefix=$$(rustc --print sysroot)=/rustc\"]"
+	cd "$(EXTENSION_PATH)" && cargo rustc --release --locked --lib --target-dir ./target \
+		--config "target.$$(rustc -vV | sed -n 's/^host: //p').rustflags=[\"--remap-path-prefix=$${CARGO_HOME:-$$HOME/.cargo}=/cargo\", \"--remap-path-prefix=$$(rustc --print sysroot)=/rustc\"]" \
+		-- -C link-arg=-Wl,-install_name,lib$(NAME).so
 	cp "$(EXTENSION_PATH)/target/release/lib$(RUST_LIB_NAME).dylib" "$(RUST_DIST_OUT)/lib$(NAME).so"
+	@$(call check_darwin_libs,$(RUST_DIST_OUT)/lib$(NAME).so)
 	cp "$(EXTENSION_PATH)/manifest.yaml" "$(RUST_DIST_OUT)/"
 	if [ -f "$(EXTENSION_PATH)/config.schema.json" ]; then cp "$(EXTENSION_PATH)/config.schema.json" "$(RUST_DIST_OUT)/"; fi
 	$(call collect_metadata,$(EXTENSION_PATH),$(RUST_DIST_OUT)/metadatas)

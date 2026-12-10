@@ -191,6 +191,7 @@ ifeq ($(DIST_OS),linux)
 	docker buildx build --platform=linux/$(DIST_ARCH) \
 		--output type=local,dest="$(DIST_OUT)" \
 		--provenance=false \
+		$(DIST_BUILDX_FLAGS) \
 		--build-arg BUILD_TAG="$(COMPOSER_BUILD_TAG)" \
 		--build-arg LIB_NAME="lib$(NAME).so" \
 		--build-arg GO_VERSION="$(GO_VERSION)" \
@@ -199,6 +200,7 @@ else
 	mkdir -p "$(DIST_OUT)"
 	$(DARWIN_CGO_ENV) CGO_ENABLED=1 go build -trimpath -buildmode=c-shared $(COMPOSER_BUILD_TAG) -o "$(DIST_OUT)/lib$(NAME).so" ./main
 	rm -f "$(DIST_OUT)/lib$(NAME).h"
+	@$(call check_darwin_libs,$(DIST_OUT)/lib$(NAME).so)
 	cp manifest.yaml "$(DIST_OUT)/"
 	if [ -f config.schema.json ]; then cp config.schema.json "$(DIST_OUT)/"; fi
 	$(call collect_metadata,.,$(DIST_OUT)/metadatas)

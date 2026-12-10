@@ -70,7 +70,10 @@ jobs:
           - { os: linux, arch: arm64, runner: ubuntu-26.04-arm }
           - { os: darwin, arch: arm64, runner: macos-latest }
     steps:
+      # Don't keep the token in the git config: on macOS the builds run on the host.
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # Go plugins only load in a composer built with the exact same Go version, so every platform
       # builds composer and its plugins with the Go version of the composer module (Linux passes it
       # to the Dockerfiles). The Go tools (yq, oras) also run with it.
@@ -154,6 +157,8 @@ jobs:
         extension: ${{ fromJson(needs.prepare.outputs.native) }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: extensions/composer/go.mod
@@ -178,6 +183,13 @@ jobs:
           EXTENSION_PATH: ${{ matrix.extension.path }}
         run: make -C extensions push_index_rust push_code
 
+      # Plugins are published first: they are inert until the matching composer is published, while
+      # a composer published without its plugins would fail to load the previous ones (Go plugins only
+      # load in a composer built with the exact same toolchain).
+      - name: Publish Composer plugins
+        if: matrix.extension.name == 'composer'
+        run: make -C extensions/composer push_index_plugins
+
       - name: Publish Composer
         if: matrix.extension.name == 'composer'
         run: make -C extensions/composer push_index
@@ -191,10 +203,6 @@ jobs:
       - name: Push Composer source code
         if: matrix.extension.name == 'composer'
         run: make -C extensions/composer push_code
-
-      - name: Publish Composer plugins
-        if: matrix.extension.name == 'composer'
-        run: make -C extensions/composer push_index_plugins
 
   release-other:
     needs: prepare

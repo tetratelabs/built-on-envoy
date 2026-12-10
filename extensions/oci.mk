@@ -26,6 +26,10 @@ DIST_ARCH := $(shell uname -m | sed -e 's/^x86_64$$/amd64/' -e 's/^aarch64$$/arm
 DIST_DIR   ?= $(ROOT)/out/dist/$(DIST_OS)-$(DIST_ARCH)
 DIGEST_DIR ?= $(ROOT)/out/digests
 
+# Extra flags for the docker buildx build of the Linux dist targets, e.g. to set a build cache:
+#   DIST_BUILDX_FLAGS="--cache-from type=gha,scope=foo --cache-to type=gha,mode=max,scope=foo"
+DIST_BUILDX_FLAGS ?=
+
 # Oldest macOS release the darwin artifacts support.
 export MACOSX_DEPLOYMENT_TARGET ?= 13.0
 # cgo compiles its C objects for the build host's macOS, regardless of MACOSX_DEPLOYMENT_TARGET.
@@ -33,6 +37,15 @@ export MACOSX_DEPLOYMENT_TARGET ?= 13.0
 # linker doesn't warn that they were "built for newer 'macOS' version" than the one being linked.
 DARWIN_CGO_ENV := CGO_CFLAGS="$(or $(CGO_CFLAGS),-O2 -g) -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)" \
 	CGO_LDFLAGS="$(or $(CGO_LDFLAGS),-O2 -g) -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)"
+
+# Fails if the darwin library $(1) links anything other than the libraries and frameworks shipped
+# with macOS (e.g. a Homebrew library pulled in by a build script), since it would not load on other
+# machines. It is the darwin counterpart of the "only glibc" checks of the Linux Dockerfiles.
+# The first line of `otool -L` after the file name is the library's own install name, if it has one
+# (`otool -D`), so it is excluded.
+check_darwin_libs = libs=$$(otool -L "$(1)" | tail -n +2 | awk '{print $$1}' \
+		| grep -vxF "$$(otool -D "$(1)" | tail -n +2)" | grep -vE '^(/usr/lib/|/System/)'); \
+	if [ -n "$$libs" ]; then echo "error: $(1) links non-system libraries:" $$libs >&2; exit 1; fi
 
 # oras >= 1.3 is required (`oras manifest index create`); it is pinned in tools/go.mod.
 # `go tool -n` builds it if needed and prints the binary path, since the script runs it from other
