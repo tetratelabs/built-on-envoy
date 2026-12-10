@@ -42,6 +42,8 @@ fn new_http_filter_config_fn<EC: EnvoyHttpFilterConfig, EHF: EnvoyHttpFilter>(
     filter_name: &str,
     filter_config: &[u8],
 ) -> Option<Box<dyn HttpFilterConfig<EHF>>> {
+    // Filter configurations are created on the main thread, where Envoy's concurrency is known.
+    router::set_envoy_concurrency(unsafe { get_server_concurrency() });
     let config = new_filter_config(filter_name, filter_config, |name, labels| {
         envoy_filter_config.define_counter_vec(name, labels).ok()
     })?;

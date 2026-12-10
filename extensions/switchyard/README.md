@@ -154,6 +154,12 @@ isn't set.
 | `headers` | Extra request headers. |
 | `trace_context` | `w3c`, `b3` or `none`. Defaults to `w3c`. |
 
+`routing_timeout_ms` bounds the whole routing run, and each call has its own `timeout_ms` within it.
+Algorithms such as `advisor` and `vgr` make several calls one after the other, so a run can reach
+`routing_timeout_ms` even when every call is within its own timeout. Set `routing_timeout_ms` above
+the sum of the call timeouts of the slowest run you expect. The filter logs a warning at config load
+when a single call's `timeout_ms` is longer than `routing_timeout_ms`.
+
 This example routes `coding-auto` with Jev. The `typesafe` cluster must exist in Envoy and connect
 to `api.typesafe.ai:443` with TLS:
 
@@ -395,7 +401,7 @@ spec:
           volumes:
             - name: switchyard
               image:
-                reference: ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.2
+                reference: ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.3
         container:
           volumeMounts:
             - name: switchyard
@@ -413,7 +419,7 @@ Without image volumes, build an Envoy image that contains the module and set it 
 `envoyDeployment.container.image` of the `EnvoyProxy`:
 
 ```dockerfile
-FROM ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.2 AS switchyard
+FROM ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.3 AS switchyard
 FROM docker.io/envoyproxy/envoy:distroless-v1.39.1
 COPY --from=switchyard /libswitchyard.so /var/boe/extensions/switchyard/
 ```

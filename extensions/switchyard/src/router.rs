@@ -6,6 +6,7 @@
 //! The Switchyard router: builds Switchyard algorithms and runs routing decisions.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use futures::StreamExt;
@@ -35,11 +36,15 @@ const CALLING_ALGORITHMS: &[&str] = &["advisor", "vgr"];
 ///
 /// The runs of every worker share these threads, and Switchyard spawns a task per run. More than
 /// one thread keeps a run that holds a thread, such as one decoding a large request, from stalling
-/// the runs of the other requests.
+/// the runs of the other requests. See [`runtime_threads`] for how many threads it has.
 pub fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| {
-        let threads = std::thread::available_parallelism().map_or(2, |n| n.get().max(2));
+        let threads = runtime_threads(
+            std::env::var(RUNTIME_THREADS_ENV).ok().as_deref(),
+            ENVOY_CONCURRENCY.load(Ordering::Relaxed),
+            std::thread::available_parallelism().map_or(0, |n| n.get()),
+        );
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(threads)
             .thread_name("switchyard")
@@ -47,6 +52,33 @@ pub fn runtime() -> &'static Runtime {
             .build()
             .expect("failed to create the Switchyard runtime")
     })
+}
+
+/// Environment variable that sets the number of threads of the runtime.
+pub const RUNTIME_THREADS_ENV: &str = "SWITCHYARD_RUNTIME_THREADS";
+
+/// The number of Envoy worker threads, or 0 when unknown.
+static ENVOY_CONCURRENCY: AtomicUsize = AtomicUsize::new(0);
+
+/// Records the number of Envoy worker threads, which sizes the runtime when it starts. The runtime
+/// starts with the first router, so this must be called before any configuration is parsed.
+pub fn set_envoy_concurrency(concurrency: u32) {
+    ENVOY_CONCURRENCY.store(concurrency as usize, Ordering::Relaxed);
+}
+
+/// The number of threads of the runtime: the value of `SWITCHYARD_RUNTIME_THREADS` when set, or
+/// else one per Envoy worker thread (`--concurrency`), or else one per CPU, and at least two.
+///
+/// One thread per worker keeps the runtime from competing with the workers for more CPU than they
+/// use themselves, as it would on a large node running Envoy with a small `--concurrency`.
+fn runtime_threads(env: Option<&str>, envoy_concurrency: usize, cpus: usize) -> usize {
+    let configured = env.and_then(|v| v.trim().parse::<usize>().ok());
+    let threads = [configured, Some(envoy_concurrency), Some(cpus)]
+        .into_iter()
+        .flatten()
+        .find(|&n| n > 0)
+        .unwrap_or(2);
+    threads.max(2)
 }
 
 /// Routers by configuration, so that Envoy configuration reloads reuse the existing routers and
@@ -573,6 +605,21 @@ mod tests {
     use crate::host::{CallRole, RoutingUsage};
     use crate::judge::HttpReply;
     use serde_json::json;
+
+    #[test]
+    fn runtime_threads_follow_the_env_then_envoy_then_the_cpus() {
+        assert_eq!(runtime_threads(Some("6"), 4, 64), 6);
+        assert_eq!(runtime_threads(Some(" 3 "), 4, 64), 3);
+        // Invalid or zero values are ignored.
+        assert_eq!(runtime_threads(Some("many"), 4, 64), 4);
+        assert_eq!(runtime_threads(Some("0"), 4, 64), 4);
+        assert_eq!(runtime_threads(None, 4, 64), 4);
+        assert_eq!(runtime_threads(None, 0, 64), 64);
+        // Never fewer than two.
+        assert_eq!(runtime_threads(Some("1"), 4, 64), 2);
+        assert_eq!(runtime_threads(None, 1, 64), 2);
+        assert_eq!(runtime_threads(None, 0, 0), 2);
+    }
 
     fn targets() -> BTreeMap<String, String> {
         BTreeMap::from([

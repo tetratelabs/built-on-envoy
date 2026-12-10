@@ -198,6 +198,45 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("unknown panic")
 }
 
+/// Runs a routing run with the routing timeout, and turns a timeout or a panic into an error with
+/// the reason of the failure.
+async fn guarded(
+    run: impl std::future::Future<Output = Result<Outcome, String>>,
+    timeout: std::time::Duration,
+) -> (Result<Outcome, String>, Option<&'static str>) {
+    match tokio::time::timeout(timeout, std::panic::AssertUnwindSafe(run).catch_unwind()).await {
+        Ok(Ok(outcome)) => (outcome, None),
+        // Deref the box: a `&Box<dyn Any>` would coerce to a `dyn Any` of the box, not the payload.
+        Ok(Err(panic)) => (
+            Err(format!("routing panicked: {}", panic_message(&*panic))),
+            Some(FAILURE_PANIC),
+        ),
+        Err(_) => (
+            Err(format!(
+                "routing timed out after {} ms",
+                timeout.as_millis()
+            )),
+            Some(FAILURE_TIMEOUT),
+        ),
+    }
+}
+
+/// Hands the outcome of a routing run to the filter, and schedules `EVENT_DONE` on its worker
+/// thread, unless the filter is gone.
+fn publish(
+    shared: &Mutex<Shared>,
+    scheduler: &dyn EnvoyHttpFilterScheduler,
+    outcome: Result<Outcome, String>,
+    failure: Option<&'static str>,
+) {
+    let mut shared = lock(shared);
+    if !shared.closed {
+        shared.outcome = Some(outcome);
+        shared.failure = failure;
+        scheduler.commit(EVENT_DONE);
+    }
+}
+
 /// What the filter does after processing the request body.
 #[derive(Debug, PartialEq)]
 enum Action {
@@ -270,16 +309,12 @@ impl Filter {
     }
 
     /// Replaces the whole request body.
-    fn replace_body<EHF: EnvoyHttpFilter>(envoy: &mut EHF, body: &[u8], in_body_callback: bool) {
+    ///
+    /// Routing resumes the request from a scheduled event, once the whole body is in the buffer.
+    fn replace_body<EHF: EnvoyHttpFilter>(envoy: &mut EHF, body: &[u8]) {
         let buffered = envoy.get_buffered_request_body_size();
         envoy.drain_buffered_request_body(buffered);
-        if in_body_callback && !envoy.received_buffered_request_body() {
-            let received = envoy.get_received_request_body_size();
-            envoy.drain_received_request_body(received);
-            envoy.append_received_request_body(body);
-        } else {
-            envoy.append_buffered_request_body(body);
-        }
+        envoy.append_buffered_request_body(body);
         if envoy.get_request_header_value("content-length").is_some() {
             envoy.set_request_header("content-length", body.len().to_string().as_bytes());
         }
@@ -320,7 +355,6 @@ impl Filter {
         vm: &VirtualModel,
         body: &mut Value,
         outcome: Result<Outcome, String>,
-        in_body_callback: bool,
     ) -> Action {
         match outcome {
             Ok(Outcome::Route(decision)) => {
@@ -330,7 +364,7 @@ impl Filter {
                     decision.model,
                     decision.reason
                 );
-                self.apply(envoy, vm, body, decision, OUTCOME_ROUTED, in_body_callback);
+                self.apply(envoy, vm, body, decision, OUTCOME_ROUTED);
                 Action::Continue
             }
             Ok(Outcome::Answer(answer)) => {
@@ -343,7 +377,7 @@ impl Filter {
                 self.answer(envoy, vm, answer);
                 Action::Stop
             }
-            Err(err) => self.fail(envoy, vm, body, &err, in_body_callback),
+            Err(err) => self.fail(envoy, vm, body, &err),
         }
     }
 
@@ -408,29 +442,8 @@ impl Filter {
                 }
             };
             // The run, and its hold on the body, ends before the event is scheduled.
-            let result =
-                tokio::time::timeout(timeout, std::panic::AssertUnwindSafe(run).catch_unwind())
-                    .await;
-            let (outcome, failure) = match result {
-                Ok(Ok(outcome)) => (outcome, None),
-                Ok(Err(panic)) => (
-                    Err(format!("routing panicked: {}", panic_message(&panic))),
-                    Some(FAILURE_PANIC),
-                ),
-                Err(_) => (
-                    Err(format!(
-                        "routing timed out after {} ms",
-                        timeout.as_millis()
-                    )),
-                    Some(FAILURE_TIMEOUT),
-                ),
-            };
-            let mut shared = lock(&task_shared);
-            if !shared.closed {
-                shared.outcome = Some(outcome);
-                shared.failure = failure;
-                scheduler.commit(EVENT_DONE);
-            }
+            let (outcome, failure) = guarded(run, timeout).await;
+            publish(&task_shared, scheduler.as_ref(), outcome, failure);
         });
         let virtual_model = config
             .virtual_models
@@ -597,7 +610,7 @@ impl Filter {
             let _ = envoy.increment_counter_vec(id, &[vm.name.as_str(), reason], 1);
         }
         let mut body = Arc::try_unwrap(run.body).unwrap_or_else(|body| (*body).clone());
-        if self.finish(envoy, vm, &mut body, outcome, false) == Action::Continue {
+        if self.finish(envoy, vm, &mut body, outcome) == Action::Continue {
             envoy.continue_decoding();
         }
     }
@@ -668,7 +681,6 @@ impl Filter {
         vm: &VirtualModel,
         body: &mut Value,
         err: &str,
-        in_body_callback: bool,
     ) -> Action {
         envoy_log_warn!(
             "switchyard: routing virtual model {} failed: {err}",
@@ -682,7 +694,7 @@ impl Filter {
                     reason: "fallback:default".to_string(),
                     evidence: None,
                 };
-                self.apply(envoy, vm, body, decision, OUTCOME_DEFAULT, in_body_callback);
+                self.apply(envoy, vm, body, decision, OUTCOME_DEFAULT);
                 Action::Continue
             }
             (FailureMode::Reject, _) => {
@@ -717,7 +729,6 @@ impl Filter {
         body: &mut Value,
         decision: Decision,
         outcome: &str,
-        in_body_callback: bool,
     ) {
         if self.config.rewrite_body {
             let bytes = match &decision.body {
@@ -739,7 +750,7 @@ impl Filter {
                     return;
                 }
             };
-            Self::replace_body(envoy, &bytes, in_body_callback);
+            Self::replace_body(envoy, &bytes);
         } else if decision.body.is_some() {
             envoy_log_debug!(
                 "switchyard: rewrite_body is disabled, dropping the request changes of the {} algorithm",
@@ -1106,16 +1117,6 @@ mod tests {
         envoy
             .expect_drain_buffered_request_body()
             .returning(|_| true);
-        envoy
-            .expect_drain_received_request_body()
-            .returning(|_| true);
-        let r = Arc::clone(&recorded);
-        envoy
-            .expect_append_received_request_body()
-            .returning(move |b| {
-                r.lock().unwrap().body = Some(b.to_vec());
-                true
-            });
         let r = Arc::clone(&recorded);
         envoy
             .expect_append_buffered_request_body()
@@ -1257,6 +1258,9 @@ mod tests {
     fn rewrites_virtual_model() {
         let mut f = filter(CONFIG);
         f.decisions = Some(EnvoyCounterVecId(0));
+        // A run that decides without calling models ends with the routing timeout and panic
+        // guards too, and does not count as a routing failure.
+        f.routing_failures = Some(EnvoyCounterVecId(2));
         let (headers, body, _, rec) = run(
             &mut f,
             Request::chat(
@@ -1629,9 +1633,6 @@ mod tests {
         envoy
             .expect_drain_buffered_request_body()
             .returning(|_| true);
-        envoy
-            .expect_drain_received_request_body()
-            .returning(|_| true);
         let r = Arc::clone(&recorded);
         envoy
             .expect_append_buffered_request_body()
@@ -1991,14 +1992,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn closed_runs_never_schedule_events() {
-        let shared = Arc::new(Mutex::new(Shared::default()));
+    /// A run that only holds the abort handle of a task that never ends.
+    fn idle_run(shared: Arc<Mutex<Shared>>) -> (Run, tokio::task::JoinHandle<()>) {
         let task = runtime().spawn(std::future::pending::<()>());
         let run = Run {
             virtual_model: 0,
             body: Arc::new(Value::Null),
-            shared: Arc::clone(&shared),
+            shared,
             task: task.abort_handle(),
             usage: Arc::default(),
             started: Instant::now(),
@@ -2006,6 +2006,109 @@ mod tests {
             parent_id: None,
             trace: None,
         };
+        (run, task)
+    }
+
+    fn routed() -> Result<Outcome, String> {
+        Ok(Outcome::Route(Decision {
+            model: "m".into(),
+            body: None,
+            reason: "r".into(),
+            evidence: None,
+        }))
+    }
+
+    #[test]
+    fn guarded_runs_report_timeouts_and_panics() {
+        let timeout = std::time::Duration::from_secs(10);
+        let (outcome, failure) = runtime().block_on(guarded(async { routed() }, timeout));
+        assert!(matches!(outcome, Ok(Outcome::Route(d)) if d.model == "m"));
+        assert_eq!(failure, None);
+
+        // Runs that never end, such as one stuck in the first algorithm step.
+        let (outcome, failure) = runtime().block_on(guarded(
+            std::future::pending(),
+            std::time::Duration::from_millis(1),
+        ));
+        assert!(matches!(outcome, Err(e) if e == "routing timed out after 1 ms"));
+        assert_eq!(failure, Some(FAILURE_TIMEOUT));
+
+        // Panics keep their message, whether static or formatted.
+        let (outcome, failure) = runtime().block_on(guarded(
+            async {
+                if true {
+                    panic!("boom");
+                }
+                routed()
+            },
+            timeout,
+        ));
+        assert!(matches!(outcome, Err(e) if e == "routing panicked: boom"));
+        assert_eq!(failure, Some(FAILURE_PANIC));
+        let code = 7;
+        let (outcome, _) = runtime().block_on(guarded(
+            async move {
+                if true {
+                    panic!("boom {code}");
+                }
+                routed()
+            },
+            timeout,
+        ));
+        assert!(matches!(outcome, Err(e) if e == "routing panicked: boom 7"));
+    }
+
+    #[test]
+    fn open_runs_publish_their_outcome() {
+        let shared = Mutex::new(Shared::default());
+        let mut scheduler = MockEnvoyHttpFilterScheduler::new();
+        scheduler
+            .expect_commit()
+            .withf(|id| *id == EVENT_DONE)
+            .times(1)
+            .return_const(());
+        publish(&shared, &scheduler, routed(), Some(FAILURE_TIMEOUT));
+        let shared = lock(&shared);
+        assert!(shared.outcome.is_some());
+        assert_eq!(shared.failure, Some(FAILURE_TIMEOUT));
+    }
+
+    #[test]
+    fn runs_closed_while_finishing_never_schedule_events() {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let (run, task) = idle_run(Arc::clone(&shared));
+        // The task has an outcome, and is past its last await point, so aborting it does not stop
+        // it: only the closed flag does.
+        let (gate, wait) = std::sync::mpsc::channel::<()>();
+        let task_shared = Arc::clone(&shared);
+        let finishing = std::thread::spawn(move || {
+            wait.recv().unwrap();
+            let mut scheduler = MockEnvoyHttpFilterScheduler::new();
+            scheduler.expect_commit().never();
+            publish(&task_shared, &scheduler, routed(), None);
+        });
+        run.close();
+        gate.send(()).unwrap();
+        finishing.join().unwrap();
+        assert!(lock(&shared).outcome.is_none());
+        assert!(runtime().block_on(task).unwrap_err().is_cancelled());
+    }
+
+    #[test]
+    fn dropping_the_filter_closes_the_run() {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let (run, task) = idle_run(Arc::clone(&shared));
+        let mut f = filter(CONFIG);
+        f.run = Some(run);
+        drop(f);
+        assert!(lock(&shared).closed);
+        assert!(runtime().block_on(task).unwrap_err().is_cancelled());
+    }
+
+    #[test]
+    fn closed_runs_never_schedule_events() {
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        let (run, task) = idle_run(Arc::clone(&shared));
         run.close();
         assert!(runtime().block_on(task).unwrap_err().is_cancelled());
         let mut scheduler = MockEnvoyHttpFilterScheduler::new();
@@ -2076,19 +2179,8 @@ mod tests {
             scheduler.expect_commit().returning(|_| ());
             Box::new(scheduler)
         });
-        let shared = Arc::new(Mutex::new(Shared::default()));
-        let task = runtime().spawn(std::future::pending::<()>());
-        f.run = Some(Run {
-            virtual_model: 0,
-            body: Arc::new(Value::Null),
-            shared,
-            task: task.abort_handle(),
-            usage: Arc::default(),
-            started: Instant::now(),
-            model_headers: vec![],
-            parent_id: None,
-            trace: None,
-        });
+        let (run, task) = idle_run(Arc::default());
+        f.run = Some(run);
         // Events for a run without an outcome, or of unknown types, do nothing.
         f.on_scheduled(&mut envoy, EVENT_DONE);
         f.on_scheduled(&mut envoy, 42);

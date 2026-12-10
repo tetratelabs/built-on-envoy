@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use envoy_proxy_dynamic_modules_rust_sdk::envoy_log_warn;
 use serde::Deserialize;
 use switchyard_protocol::{Metadata, WireFormat};
 
@@ -111,6 +112,26 @@ fn default_call_timeout_ms() -> u64 {
 
 fn default_routing_timeout_ms() -> u64 {
     30_000
+}
+
+/// Warns when a single judge or model call may take longer than the whole routing run, so that the
+/// run times out, and the failure mode applies, before the call does.
+fn routing_timeout_warning(
+    routing_timeout_ms: u64,
+    judges: &Judges,
+    model_calls: Option<&ModelCalls>,
+) -> Option<String> {
+    let (call, timeout_ms) = judges
+        .iter()
+        .map(|(name, judge)| (format!("judge {name:?}"), judge.timeout_ms))
+        .chain(model_calls.map(|m| ("model_calls".to_string(), m.callouts.timeout_ms)))
+        .max_by_key(|(_, timeout_ms)| *timeout_ms)?;
+    (timeout_ms > routing_timeout_ms).then(|| {
+        format!(
+            "routing_timeout_ms ({routing_timeout_ms}) is shorter than the timeout_ms of {call} ({timeout_ms}): \
+             routing runs time out before their calls do"
+        )
+    })
 }
 
 /// A virtual model: a model name that clients send and that the filter resolves to a target model.
@@ -358,6 +379,11 @@ impl Config {
             .collect();
         let judges = crate::judge::compile(raw.decision_targets, raw.judge_targets)?;
         let model_calls = raw.model_calls.map(ModelCalls::new).transpose()?;
+        if let Some(warning) =
+            routing_timeout_warning(raw.routing_timeout_ms, &judges, model_calls.as_ref())
+        {
+            envoy_log_warn!("switchyard: {warning}");
+        }
         let virtual_model_names: std::collections::BTreeSet<String> = raw
             .virtual_models
             .iter()
@@ -854,6 +880,39 @@ mod tests {
             let value: serde_json::Value = serde_json::from_str(invalid).unwrap();
             assert!(!compiled.is_valid(&value), "{invalid} should be invalid");
         }
+    }
+
+    #[test]
+    fn routing_timeout_shorter_than_a_call_warns() {
+        let judges = crate::judge::compile(
+            serde_json::from_value(serde_json::json!({
+                "jev": {"format": "system_one", "model": "j", "cluster": "c", "authority": "a"}
+            }))
+            .unwrap(),
+            serde_json::from_value(serde_json::json!({
+                "mini": {"format": "openai_chat", "model": "m", "cluster": "c", "authority": "a"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let model_calls = ModelCalls::new(
+            serde_json::from_value(serde_json::json!({"cluster": "loopback", "timeout_ms": 45000}))
+                .unwrap(),
+        )
+        .unwrap();
+
+        // No calls, or calls that fit in the routing timeout.
+        assert_eq!(routing_timeout_warning(1, &Judges::new(), None), None);
+        assert_eq!(routing_timeout_warning(30000, &judges, None), None);
+        // The longest call is named.
+        assert_eq!(
+            routing_timeout_warning(20000, &judges, None).unwrap(),
+            "routing_timeout_ms (20000) is shorter than the timeout_ms of judge \"mini\" (30000): \
+             routing runs time out before their calls do"
+        );
+        assert!(routing_timeout_warning(30000, &judges, Some(&model_calls))
+            .unwrap()
+            .contains("model_calls (45000)"));
     }
 
     #[test]
