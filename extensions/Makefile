@@ -259,7 +259,12 @@ ifeq ($(DIST_OS),linux)
 		--file "$(ROOT)/extensions/Dockerfile.rust" "$(ROOT)"
 else
 	mkdir -p "$(RUST_DIST_OUT)"
-	cd "$(EXTENSION_PATH)" && cargo build --release --locked --target-dir ./target
+# Panic messages embed the source paths of the dependencies and the standard library, which live
+# under the cargo home and the toolchain of the build machine; remap them to fixed paths. They are
+# set per target with --config rather than RUSTFLAGS, since RUSTFLAGS would replace the extension's
+# own .cargo/config.toml rustflags instead of adding to them (as Dockerfile.rust does for Linux).
+	cd "$(EXTENSION_PATH)" && cargo build --release --locked --target-dir ./target \
+		--config "target.$$(rustc -vV | sed -n 's/^host: //p').rustflags=[\"--remap-path-prefix=$${CARGO_HOME:-$$HOME/.cargo}=/cargo\", \"--remap-path-prefix=$$(rustc --print sysroot)=/rustc\"]"
 	cp "$(EXTENSION_PATH)/target/release/lib$(RUST_LIB_NAME).dylib" "$(RUST_DIST_OUT)/lib$(NAME).so"
 	cp "$(EXTENSION_PATH)/manifest.yaml" "$(RUST_DIST_OUT)/"
 	if [ -f "$(EXTENSION_PATH)/config.schema.json" ]; then cp "$(EXTENSION_PATH)/config.schema.json" "$(RUST_DIST_OUT)/"; fi
