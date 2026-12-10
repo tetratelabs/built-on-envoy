@@ -32,6 +32,8 @@ import (
 )
 
 func TestWAFSmoke(t *testing.T) {
+	internaltesting.SkipIfEnvoyNotSupportedByExtension(t, "composer")
+
 	const config = `{
 	"mode": "FULL",
 	"request_uri_path_only": true,
@@ -227,6 +229,8 @@ var ftwAliases = map[string]string{
 // by its alias. Set FTW_CRS_VERSION to an alias to run a single one (and CRS_DIR to use a local
 // CRS checkout of its version).
 func TestFTW(t *testing.T) {
+	internaltesting.SkipIfEnvoyNotSupportedByExtension(t, "composer")
+
 	aliases := slices.Sorted(maps.Keys(ftwAliases))
 	if only := os.Getenv("FTW_CRS_VERSION"); only != "" {
 		require.Contains(t, aliases, only, "FTW_CRS_VERSION must be one of the crs_version aliases")
