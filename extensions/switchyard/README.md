@@ -34,9 +34,11 @@ routes that follow it:
 
 Requests for any other model pass through unchanged.
 
-The algorithms run on a small Tokio runtime owned by the module. Envoy worker threads block on it
-for the duration of a decision, which never waits on I/O: only algorithms that decide from the
-request alone are supported.
+The algorithms run on a Tokio runtime owned by the module, never on the Envoy worker threads. The
+filter holds the request while the algorithm runs, and resumes it on its worker thread when the
+algorithm is done. Other requests on that worker go on meanwhile. A run that takes longer than
+`routing_timeout_ms` (30 seconds by default), or that panics, is stopped, and the failure mode of the
+virtual model applies.
 
 ## Configuration
 
@@ -72,7 +74,8 @@ request alone are supported.
   "model_header": null,
   "clear_route_cache": false,
   "decision_headers": true,
-  "rewrite_body": true
+  "rewrite_body": true,
+  "routing_timeout_ms": 30000
 }
 ```
 
@@ -150,6 +153,12 @@ isn't set.
 | `forward_headers` | Client request headers copied to the calls, such as credentials and tenant headers, so that the gateway authenticates and charges each call like the client request. |
 | `headers` | Extra request headers. |
 | `trace_context` | `w3c`, `b3` or `none`. Defaults to `w3c`. |
+
+`routing_timeout_ms` bounds the whole routing run, and each call has its own `timeout_ms` within it.
+Algorithms such as `advisor` and `vgr` make several calls one after the other, so a run can reach
+`routing_timeout_ms` even when every call is within its own timeout. Set `routing_timeout_ms` above
+the sum of the call timeouts of the slowest run you expect. The filter logs a warning at config load
+when a single call's `timeout_ms` is longer than `routing_timeout_ms`.
 
 This example routes `coding-auto` with Jev. The `typesafe` cluster must exist in Envoy and connect
 to `api.typesafe.ai:443` with TLS:
@@ -287,6 +296,8 @@ routes the virtual model unless a filter between the two acts on the decision.
   key and the `io.builtonenvoy.switchyard.evidence` filter state key.
 - The `switchyard_judge_calls` counter, with the labels `judge` and `outcome` (`ok`, `error` or
   `timeout`), one per call.
+- The `switchyard_routing_failures` counter, with the labels `virtual_model` and `reason`
+  (`timeout` or `panic`), one per routing run stopped by `routing_timeout_ms` or by a panic.
 - For algorithms that call models, the dynamic metadata keys `routing_calls`,
   `routing_input_tokens`, `routing_output_tokens`, `routing_total_tokens`, `routing_models`, and
   `routing_latency_ms` (from the start of routing to its outcome). When `routing_headers` is true,
@@ -390,7 +401,7 @@ spec:
           volumes:
             - name: switchyard
               image:
-                reference: ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.2
+                reference: ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.3
         container:
           volumeMounts:
             - name: switchyard
@@ -408,7 +419,7 @@ Without image volumes, build an Envoy image that contains the module and set it 
 `envoyDeployment.container.image` of the `EnvoyProxy`:
 
 ```dockerfile
-FROM ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.2 AS switchyard
+FROM ghcr.io/tetratelabs/built-on-envoy/extension-switchyard:0.1.3 AS switchyard
 FROM docker.io/envoyproxy/envoy:distroless-v1.39.1
 COPY --from=switchyard /libswitchyard.so /var/boe/extensions/switchyard/
 ```

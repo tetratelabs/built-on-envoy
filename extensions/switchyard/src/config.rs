@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use envoy_proxy_dynamic_modules_rust_sdk::envoy_log_warn;
 use serde::Deserialize;
 use switchyard_protocol::{Metadata, WireFormat};
 
@@ -71,6 +72,9 @@ pub struct RawFilterConfig {
     /// Whether to add the `x-switchyard-routing-*` response headers with the cost of routing.
     #[serde(default)]
     pub routing_headers: bool,
+    /// How long a routing run may take, model calls included, before the failure mode applies.
+    #[serde(default = "default_routing_timeout_ms")]
+    pub routing_timeout_ms: u64,
 }
 
 /// How model calls are made: as HTTP callouts to an Envoy cluster, usually one that loops back to
@@ -104,6 +108,30 @@ pub struct RawModelCalls {
 
 fn default_call_timeout_ms() -> u64 {
     10_000
+}
+
+fn default_routing_timeout_ms() -> u64 {
+    30_000
+}
+
+/// Warns when a single judge or model call may take longer than the whole routing run, so that the
+/// run times out, and the failure mode applies, before the call does.
+fn routing_timeout_warning(
+    routing_timeout_ms: u64,
+    judges: &Judges,
+    model_calls: Option<&ModelCalls>,
+) -> Option<String> {
+    let (call, timeout_ms) = judges
+        .iter()
+        .map(|(name, judge)| (format!("judge {name:?}"), judge.timeout_ms))
+        .chain(model_calls.map(|m| ("model_calls".to_string(), m.callouts.timeout_ms)))
+        .max_by_key(|(_, timeout_ms)| *timeout_ms)?;
+    (timeout_ms > routing_timeout_ms).then(|| {
+        format!(
+            "routing_timeout_ms ({routing_timeout_ms}) is shorter than the timeout_ms of {call} ({timeout_ms}): \
+             routing runs time out before their calls do"
+        )
+    })
 }
 
 /// A virtual model: a model name that clients send and that the filter resolves to a target model.
@@ -217,6 +245,7 @@ pub struct Config {
     pub model_calls: Option<ModelCalls>,
     pub eligible_models_header: Option<String>,
     pub routing_headers: bool,
+    pub routing_timeout: std::time::Duration,
     /// Trace context of each judge configured with its own endpoint.
     judge_trace: BTreeMap<String, TraceContext>,
 }
@@ -334,6 +363,9 @@ impl Config {
         if raw.endpoints.is_empty() {
             return Err("endpoints must not be empty".to_string());
         }
+        if raw.routing_timeout_ms == 0 {
+            return Err("routing_timeout_ms must be greater than zero".to_string());
+        }
 
         let judge_trace: BTreeMap<String, TraceContext> = raw
             .decision_targets
@@ -347,6 +379,11 @@ impl Config {
             .collect();
         let judges = crate::judge::compile(raw.decision_targets, raw.judge_targets)?;
         let model_calls = raw.model_calls.map(ModelCalls::new).transpose()?;
+        if let Some(warning) =
+            routing_timeout_warning(raw.routing_timeout_ms, &judges, model_calls.as_ref())
+        {
+            envoy_log_warn!("switchyard: {warning}");
+        }
         let virtual_model_names: std::collections::BTreeSet<String> = raw
             .virtual_models
             .iter()
@@ -406,6 +443,7 @@ impl Config {
             model_calls,
             eligible_models_header: raw.eligible_models_header.map(|h| h.to_ascii_lowercase()),
             routing_headers: raw.routing_headers,
+            routing_timeout: std::time::Duration::from_millis(raw.routing_timeout_ms),
             judge_trace,
         })
     }
@@ -684,6 +722,10 @@ mod tests {
                 "endpoints must not be empty",
             ),
             (
+                r#"{"virtual_models": [{"name": "v", "targets": {"a": "m"}, "algorithm": {"type": "passthrough", "target": "a"}}], "routing_timeout_ms": 0}"#,
+                "routing_timeout_ms must be greater than zero",
+            ),
+            (
                 r#"{"virtual_models": [{"name": "v", "targets": {"a": "m"}, "algorithm": {"type": "passthrough", "target": "a"}}], "endpoints": {"v1/chat": "openai_chat"}}"#,
                 "must start with '/'",
             ),
@@ -809,6 +851,7 @@ mod tests {
         merged["model_calls"] = serde_json::json!({"cluster":"loopback","authority":"gateway.example","path":"/v1/messages","format":"anthropic_messages","timeout_ms":1234,"forward_headers":["authorization"],"headers":{"x-extra":"v"},"trace_context":"b3"});
         merged["eligible_models_header"] = serde_json::json!("x-eligible");
         merged["routing_headers"] = serde_json::json!(true);
+        merged["routing_timeout_ms"] = serde_json::json!(5000);
         merged["decision_targets"]["jev"]["trace_context"] = serde_json::json!("none");
         merged["judge_targets"] = serde_json::json!({"llm":{"format":"openai_chat","model":"j","cluster":"j","authority":"j.example","trace_context":"w3c"}});
         assert!(compiled.is_valid(&merged));
@@ -840,11 +883,45 @@ mod tests {
     }
 
     #[test]
+    fn routing_timeout_shorter_than_a_call_warns() {
+        let judges = crate::judge::compile(
+            serde_json::from_value(serde_json::json!({
+                "jev": {"format": "system_one", "model": "j", "cluster": "c", "authority": "a"}
+            }))
+            .unwrap(),
+            serde_json::from_value(serde_json::json!({
+                "mini": {"format": "openai_chat", "model": "m", "cluster": "c", "authority": "a"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let model_calls = ModelCalls::new(
+            serde_json::from_value(serde_json::json!({"cluster": "loopback", "timeout_ms": 45000}))
+                .unwrap(),
+        )
+        .unwrap();
+
+        // No calls, or calls that fit in the routing timeout.
+        assert_eq!(routing_timeout_warning(1, &Judges::new(), None), None);
+        assert_eq!(routing_timeout_warning(30000, &judges, None), None);
+        // The longest call is named.
+        assert_eq!(
+            routing_timeout_warning(20000, &judges, None).unwrap(),
+            "routing_timeout_ms (20000) is shorter than the timeout_ms of judge \"mini\" (30000): \
+             routing runs time out before their calls do"
+        );
+        assert!(routing_timeout_warning(30000, &judges, Some(&model_calls))
+            .unwrap()
+            .contains("model_calls (45000)"));
+    }
+
+    #[test]
     fn model_calls_defaults_and_explicit_settings() {
         let mut value: serde_json::Value = serde_json::from_str(VALID).unwrap();
         let defaults = Config::parse(VALID.as_bytes()).unwrap();
         assert!(defaults.model_calls.is_none());
         assert!(!defaults.routing_headers);
+        assert_eq!(defaults.routing_timeout, std::time::Duration::from_secs(30));
         assert!(defaults.eligible_models_header.is_none());
         value["model_calls"] = serde_json::json!({"cluster":"loopback"});
         let config = Config::parse(value.to_string().as_bytes()).unwrap();
