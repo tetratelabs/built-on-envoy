@@ -62,12 +62,16 @@ func newDebugLogger(l *zap.Logger) debuglog.Logger {
 		// Coraza asks for a printer on os.Stderr first, and again on the output a SecDebugLog directive opens.
 		// It resolves /dev/stderr to os.Stderr too, so that path also logs through l.
 		if w != os.Stderr {
+			// Keep in sync with coraza/v3 debuglog.defaultPrinterFactory (v3.8.1), which is unexported.
 			out := log.New(w, "", log.LstdFlags)
 			return func(lvl debuglog.Level, message, fields string) {
 				out.Printf("[%s] %s %s", lvl.String(), message, fields)
 			}
 		}
 		return func(lvl debuglog.Level, message, fields string) {
+			// Keep the fields in the message; do not move them to a zap field. In production mode zap samples
+			// entries that share a level and a message, so a constant message such as "Transaction started"
+			// would be thinned out under load. The fields (tx_id and the like) keep the messages apart.
 			if fields != "" {
 				message += " " + fields
 			}

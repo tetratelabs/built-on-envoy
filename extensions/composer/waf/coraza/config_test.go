@@ -6,6 +6,7 @@
 package coraza
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -124,6 +125,16 @@ func TestNewWAF_DebugLog(t *testing.T) {
 		content, err := os.ReadFile(filepath.Clean(path))
 		require.NoError(t, err)
 		require.Contains(t, string(content), "[DEBUG] Transaction started tx_id=")
+	})
+
+	// A SecDebugLog /dev/stdout directive takes this branch too: Coraza resolves it to os.Stdout.
+	t.Run("non-stderr output uses Coraza's line format", func(t *testing.T) {
+		core, logs := observer.New(zapcore.InfoLevel)
+		var buf bytes.Buffer
+		l := newDebugLogger(zap.New(core)).WithOutput(&buf).WithLevel(debuglog.LevelDebug)
+		l.Debug().Str("k", "v").Msg("hello")
+		require.Zero(t, logs.Len())
+		require.Contains(t, buf.String(), `[DEBUG] hello k="v"`)
 	})
 }
 
