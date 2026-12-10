@@ -55,9 +55,10 @@ LICENSE          := Apache-2.0
 HAS_GOLANG       := $(if $(strip $(shell find "$(EXTENSION_PATH)" -type f -name '*.go' -print -quit 2>/dev/null)),true,false)
 HAS_RUST         := $(if $(strip $(shell find "$(EXTENSION_PATH)" -type f -name '*.rs' -print -quit 2>/dev/null)),true,false)
 
-HUB    := $(or $(BOE_REGISTRY),$(OCI_REGISTRY)/built-on-envoy)
-IMAGE  := $(HUB)/extension-$(NAME):$(VERSION)$(IMAGE_NONCE)
-SOURCE := https://$(subst ghcr.io,github.com,$(HUB))
+HUB        := $(or $(BOE_REGISTRY),$(OCI_REGISTRY)/built-on-envoy)
+IMAGE_REPO := $(HUB)/extension-$(NAME)
+IMAGE      := $(IMAGE_REPO):$(VERSION)$(IMAGE_NONCE)
+SOURCE     := https://$(subst ghcr.io,github.com,$(HUB))
 
 # If the version of the image is a development one (ends with '-dev'), we will
 # add an additional 'dev' tag (without the version number) to make it easier to reference the
@@ -85,6 +86,8 @@ BASE_OCI_ANNOTATIONS := \
 # Artifact type annotations
 BINARY_ARTIFACT := --annotation "io.tetratelabs.built-on-envoy.extension.artifact=binary"
 SOURCE_ARTIFACT := --annotation "io.tetratelabs.built-on-envoy.extension.artifact=source"
+
+include $(ROOT)/extensions/oci.mk
 
 # Multi-platform OCI annotations (with index,manifest prefix, for binary artifacts)
 comma := ,
@@ -232,20 +235,59 @@ ifneq (,$(findstring $(comma),$(PLATFORMS)))
 else
   PUSH_ANNOTATIONS := $(BASE_OCI_ANNOTATIONS) $(BINARY_ARTIFACT)
 endif
-.PHONY: push_rust
-push_rust: create_builder
+
+# Native build of a Rust dynamic module for the host platform, with the exact file layout of the
+# published image. See oci.mk for the dist/push_platform/push_index flow.
+RUST_LIB_NAME := $(subst -,_,$(NAME))
+RUST_DIST_OUT := $(DIST_DIR)/extension-$(NAME)
+.PHONY: dist_rust
+dist_rust:
 	@test -n "$(RUST_VERSION)"
-	@echo "Building and pushing Rust extension image for platforms ($(PLATFORMS)): $(IMAGE)"
-	@docker buildx build \
-		--builder $(BUILDER_NAME) \
-		--platform=$(PLATFORMS) \
-		--output type=registry,oci-mediatypes=true$(registry_output) \
+	@echo "Building Rust extension $(NAME) for $(DIST_OS)/$(DIST_ARCH) into $(RUST_DIST_OUT)..."
+	rm -rf "$(RUST_DIST_OUT)" $(call digest_file,extension-$(NAME))
+# Linux builds inside Dockerfile.rust rather than with the host toolchain: the library links
+# against the glibc of the build machine, so building on the (recent) CI runner would raise the
+# glibc it needs to load. The Debian bookworm based image keeps the published glibc baseline, and
+# the Dockerfile also bundles libgcc_s for distroless Envoy images. Docker cannot produce Mach-O
+# binaries, so darwin builds natively; MACOSX_DEPLOYMENT_TARGET (oci.mk) sets its minimum macOS.
+ifeq ($(DIST_OS),linux)
+	docker buildx build --platform=linux/$(DIST_ARCH) \
+		--output type=local,dest="$(RUST_DIST_OUT)" \
 		--provenance=false \
-		$(PUSH_ANNOTATIONS) \
-		--tag $(IMAGE) $(DEV_TAG) \
+		$(DIST_BUILDX_FLAGS) \
 		--build-arg RUST_VERSION="$(RUST_VERSION)" \
 		--build-arg EXTENSION_PATH="$(EXTENSION_PATH)" \
 		--file "$(ROOT)/extensions/Dockerfile.rust" "$(ROOT)"
+else
+	mkdir -p "$(RUST_DIST_OUT)"
+# The linker records the build path as the library's own install name; set it to the file name, as
+# Go does for composer, so the binary doesn't depend on the machine it was built on. `cargo rustc`
+# passes the flag to the final library only, so dependencies are built as with `cargo build`.
+# Panic messages embed the source paths of the dependencies and the standard library, which live
+# under the cargo home and the toolchain of the build machine; remap them to fixed paths. They are
+# set per target with --config rather than RUSTFLAGS, since RUSTFLAGS would replace the extension's
+# own .cargo/config.toml rustflags instead of adding to them (as Dockerfile.rust does for Linux).
+	cd "$(EXTENSION_PATH)" && cargo rustc --release --locked --lib --target-dir ./target \
+		--config "target.$$(rustc -vV | sed -n 's/^host: //p').rustflags=[\"--remap-path-prefix=$${CARGO_HOME:-$$HOME/.cargo}=/cargo\", \"--remap-path-prefix=$$(rustc --print sysroot)=/rustc\"]" \
+		-- -C link-arg=-Wl,-install_name,lib$(NAME).so
+	cp "$(EXTENSION_PATH)/target/release/lib$(RUST_LIB_NAME).dylib" "$(RUST_DIST_OUT)/lib$(NAME).so"
+	@$(call check_darwin_libs,$(RUST_DIST_OUT)/lib$(NAME).so)
+	cp "$(EXTENSION_PATH)/manifest.yaml" "$(RUST_DIST_OUT)/"
+	if [ -f "$(EXTENSION_PATH)/config.schema.json" ]; then cp "$(EXTENSION_PATH)/config.schema.json" "$(RUST_DIST_OUT)/"; fi
+	$(call collect_metadata,$(EXTENSION_PATH),$(RUST_DIST_OUT)/metadatas)
+endif
+
+RUST_PUSH_ANNOTATIONS := $(BASE_OCI_ANNOTATIONS) $(BINARY_ARTIFACT)
+
+.PHONY: push_platform_rust
+push_platform_rust:
+	$(OCI_PUSH) platform "$(RUST_DIST_OUT)" $(DIST_OS) $(DIST_ARCH) $(IMAGE_REPO) $(call digest_file,extension-$(NAME)) \
+		$(RUST_PUSH_ANNOTATIONS)
+
+.PHONY: push_index_rust
+push_index_rust:
+	$(OCI_PUSH) index $(IMAGE_REPO) $(INDEX_TAGS) $(call index_digests,extension-$(NAME)) \
+		$(RUST_PUSH_ANNOTATIONS)
 
 .PHONY: push_extproc
 push_extproc: create_builder
