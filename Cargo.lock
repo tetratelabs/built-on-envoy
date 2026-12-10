@@ -385,15 +385,6 @@ dependencies = [
 [[package]]
 name = "envoy-proxy-dynamic-modules-rust-sdk"
 version = "0.1.0"
-source = "git+https://github.com/envoyproxy/envoy?rev=af5b6f36ff77a04f3a4c734a42f62057ffca7b3a#af5b6f36ff77a04f3a4c734a42f62057ffca7b3a"
-dependencies = [
- "bindgen 0.70.1",
- "mockall",
-]
-
-[[package]]
-name = "envoy-proxy-dynamic-modules-rust-sdk"
-version = "0.1.0"
 source = "git+https://github.com/envoyproxy/envoy?rev=9e5580933739775e8bce696a57a2e1bc99368f23#9e5580933739775e8bce696a57a2e1bc99368f23"
 dependencies = [
  "bindgen 0.73.2",
@@ -933,7 +924,7 @@ dependencies = [
 name = "ip-restriction"
 version = "0.3.0"
 dependencies = [
- "envoy-proxy-dynamic-modules-rust-sdk 0.1.0 (git+https://github.com/envoyproxy/envoy?rev=af5b6f36ff77a04f3a4c734a42f62057ffca7b3a)",
+ "envoy-proxy-dynamic-modules-rust-sdk 0.1.0 (git+https://github.com/envoyproxy/envoy?rev=b579d07d3ad7ee11d32b105e91a5a39ad24718d7)",
  "ipnet",
  "jsonschema 0.28.3",
  "serde",
