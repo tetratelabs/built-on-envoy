@@ -7,15 +7,18 @@
 package coraza
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"log"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/corazawaf/coraza/v3"
 	"github.com/corazawaf/coraza/v3/debuglog"
 	ctypes "github.com/corazawaf/coraza/v3/types"
+	"github.com/jcchavezs/mergefs"
 	"go.uber.org/zap"
 )
 
@@ -27,6 +30,10 @@ type Config struct {
 	// CRSVersion selects the OWASP CRS version the directives are resolved against.
 	// Supported values are "lts" and "latest". Empty selects the default one.
 	CRSVersion string
+	// UserFS adds a filesystem for includes and operator data files. The CRS files and
+	// the local filesystem take precedence when reading a file. Include globs also
+	// match files in UserFS. Absolute paths are resolved from the root of UserFS.
+	UserFS fs.FS
 }
 
 // GetOrCreateSharedWAFFromConfig returns the WAF built from cfg. The WAF is shared: a live one
@@ -41,7 +48,50 @@ func GetOrCreateSharedWAFFromConfig(cfg Config, l *zap.Logger) (*SharedWAF, erro
 		// An alias or the default: show which CRS version it selects, since upgrades can move it.
 		l.Info("using OWASP CRS "+crs.version, zap.String("crs_version", cfg.CRSVersion))
 	}
-	return crs.wafs.getOrCreate(cfg.Directives, l, crs.fs)
+	rootFS := crs.fs
+	if cfg.UserFS != nil {
+		rootFS = mergefs.Merge(crs.fs, userFS{cfg.UserFS})
+	}
+	return crs.wafs.getOrCreate(cfg.Directives, l, rootFS)
+}
+
+// userFS adapts a UserFS for mergefs and Coraza:
+//   - it strips the leading "/" of absolute paths, which io/fs names cannot have;
+//   - it has Glob and ReadFile, since mergefs drops them from the merged filesystem unless
+//     every filesystem has them, and the CRS filesystem resolves globs through its own Glob;
+//   - it wraps errors, since mergefs's ReadFile panics on errors that do not wrap another.
+type userFS struct{ fsys fs.FS }
+
+func (u userFS) Open(name string) (fs.File, error) { return u.fsys.Open(relPath(name)) }
+
+func (u userFS) ReadFile(name string) ([]byte, error) {
+	content, err := fs.ReadFile(u.fsys, relPath(name))
+	if err != nil && errors.Unwrap(err) == nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	return content, err
+}
+
+func (u userFS) Glob(pattern string) ([]string, error) {
+	matches, err := fs.Glob(u.fsys, relPath(pattern))
+	if err != nil || len(matches) == 0 || !strings.HasPrefix(pattern, "/") {
+		return matches, err
+	}
+	// A custom GlobFS may reuse its match slice.
+	absolute := make([]string, len(matches))
+	for i, m := range matches {
+		absolute[i] = path.Join("/", m)
+	}
+	return absolute, nil
+}
+
+// relPath returns name as an io/fs name: cleaned, without a leading "/".
+func relPath(name string) string {
+	name = strings.TrimPrefix(path.Clean(name), "/")
+	if name == "" {
+		return "."
+	}
+	return name
 }
 
 // newWAF creates a new WAF, reading included and data files from root.
