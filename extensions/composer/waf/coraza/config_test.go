@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -83,35 +84,128 @@ func TestGetOrCreateSharedWAFFromConfig(t *testing.T) {
 		}
 	})
 
-	t.Run("FS", func(t *testing.T) {
-		fsys := fstest.MapFS{
-			"extra/a.conf":  {Data: []byte("SecResponseBodyAccess On\n")},
-			"root.conf":     {Data: []byte("SecResponseBodyAccess On\n")},
-			"nested/n.conf": {Data: []byte("Include @coraza.conf\n")},
+	t.Run("user_fs", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		absolute := filepath.Join(t.TempDir(), "rules")
+		relative := strings.TrimPrefix(absolute, "/")
+		// Expose just Open so this also exercises the io/fs fallbacks for ReadFile and Glob.
+		fsys := struct{ fs.FS }{fstest.MapFS{
+			relative + "/a.conf":     {Data: []byte("SecResponseBodyAccess On\n")},
+			relative + "/rules.txt":  {Data: []byte("SecRuleEngine On\nSecRule REQUEST_URI \"@pmFromFile words.txt\" \"id:1001,phase:1,deny\"\n")},
+			relative + "/words.txt":  {Data: []byte("blocked\n")},
+			relative + "/nested.txt": {Data: []byte("Include a.conf\nInclude @coraza.conf\n")},
+		}}
+		for _, include := range []string{relative + "/a.conf", absolute + "/a.conf", absolute + "/*.conf", absolute + "/nested.txt"} {
+			t.Run(include, func(t *testing.T) {
+				cfg := Config{Directives: "Include " + include, UserFS: fsys}
+				waf, err := GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
+				require.NoError(t, err)
+				tx := waf.NewTransaction()
+				defer func() { require.NoError(t, tx.Close()) }()
+				require.True(t, tx.IsResponseBodyAccessible())
+			})
 		}
-		for _, include := range []string{"/extra/a.conf", "extra/a.conf", "/extra/*.conf", "/*.conf", "/nested/n.conf"} {
-			cfg := Config{Directives: "Include " + include}
-			waf, err := GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
-			require.False(t, err == nil && waf.NewTransaction().IsResponseBodyAccessible(), include)
-			cfg.FS = fsys
-			waf, err = GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
-			require.NoError(t, err, include)
-			require.True(t, waf.NewTransaction().IsResponseBodyAccessible(), include)
-		}
+
+		t.Run("data file", func(t *testing.T) {
+			waf, err := GetOrCreateSharedWAFFromConfig(Config{Directives: "Include " + absolute + "/rules.txt", UserFS: fsys}, logger.GetLogger())
+			require.NoError(t, err)
+			tx := waf.NewTransaction()
+			defer func() { require.NoError(t, tx.Close()) }()
+			tx.ProcessURI("/blocked", "GET", "HTTP/1.1")
+			require.NotNil(t, tx.ProcessRequestHeaders())
+		})
 	})
 
-	t.Run("FS replaces the local filesystem", func(t *testing.T) {
-		cfg := Config{Directives: "Include testdata/custom-rule.conf"}
-		_, err := GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
+	t.Run("user_fs absolute glob", func(t *testing.T) {
+		// The same relative path exists under the working directory. An absolute
+		// match must keep its leading slash when Coraza reads it.
+		t.Chdir(t.TempDir())
+		absolute := filepath.Join(t.TempDir(), "rules")
+		relative := strings.TrimPrefix(absolute, "/")
+		require.NoError(t, os.MkdirAll(relative, 0o750))
+		require.NoError(t, os.WriteFile(relative+"/a.conf", []byte("SecResponseBodyAccess Off\n"), 0o600))
+		fsys := fstest.MapFS{relative + "/a.conf": {Data: []byte("SecResponseBodyAccess On\n")}}
+		waf, err := GetOrCreateSharedWAFFromConfig(Config{Directives: "Include " + absolute + "/*.conf", UserFS: fsys}, logger.GetLogger())
 		require.NoError(t, err)
-		cfg.FS = fstest.MapFS{}
-		_, err = GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
-		require.ErrorContains(t, err, "testdata/custom-rule.conf")
+		tx := waf.NewTransaction()
+		defer func() { require.NoError(t, tx.Close()) }()
+		require.True(t, tx.IsResponseBodyAccessible())
 	})
 
-	t.Run("FS error", func(t *testing.T) {
-		cfg := Config{Directives: "Include /a.conf", FS: errFS{errors.New("boom")}}
+	t.Run("user_fs host precedence", func(t *testing.T) {
+		host := filepath.Join(t.TempDir(), "rule.conf")
+		require.NoError(t, os.WriteFile(host, []byte("SecResponseBodyAccess Off\n"), 0o600))
+		cfg := Config{
+			Directives: "Include " + host,
+			UserFS:     fstest.MapFS{strings.TrimPrefix(host, "/"): {Data: []byte("SecResponseBodyAccess On\n")}},
+		}
+		load := func() *SharedWAF {
+			t.Helper()
+			waf, err := GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
+			require.NoError(t, err)
+			return waf
+		}
+		hostWAF := load()
+		hostTx := hostWAF.NewTransaction()
+		defer func() { require.NoError(t, hostTx.Close()) }()
+		require.False(t, hostTx.IsResponseBodyAccessible())
+
+		require.NoError(t, os.Remove(host))
+		userWAF := load()
+		require.NotSame(t, hostWAF, userWAF)
+		userTx := userWAF.NewTransaction()
+		defer func() { require.NoError(t, userTx.Close()) }()
+		require.True(t, userTx.IsResponseBodyAccessible())
+
+		cfg.UserFS = nil
 		_, err := GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
+		require.ErrorContains(t, err, host)
+	})
+
+	t.Run("user_fs without Glob", func(t *testing.T) {
+		// os.DirFS has no Glob: globs must still resolve against both the CRS and user files.
+		t.Chdir(t.TempDir())
+		userDir := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(userDir, "rules"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(userDir, "rules/a.conf"), []byte("SecResponseBodyAccess On\n"), 0o600))
+		userFS := os.DirFS(userDir)
+		cfg := Config{
+			Directives: "Include @crs-setup.conf\nInclude @owasp_crs/*.conf\nInclude rules/*.conf",
+			UserFS:     userFS,
+		}
+		waf, err := GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
+		require.NoError(t, err)
+		tx := waf.NewTransaction()
+		defer func() { require.NoError(t, tx.Close()) }()
+		require.True(t, tx.IsResponseBodyAccessible())
+
+		// Globs match no embedded @ files, and the CRS version's hidden rules stay hidden.
+		waf, err = GetOrCreateSharedWAFFromConfig(Config{Directives: "Include *.conf", UserFS: userFS}, logger.GetLogger())
+		require.NoError(t, err)
+		genericTx := waf.NewTransaction()
+		defer func() { require.NoError(t, genericTx.Close()) }()
+		require.False(t, genericTx.IsResponseBodyAccessible())
+		_, err = GetOrCreateSharedWAFFromConfig(Config{Directives: "Include @owasp_crs_lts/*.conf", UserFS: userFS}, logger.GetLogger())
+		require.ErrorContains(t, err, "@owasp_crs_lts")
+	})
+
+	t.Run("user_fs host glob", func(t *testing.T) {
+		hostDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(hostDir, "a.conf"), []byte("SecResponseBodyAccess On\n"), 0o600))
+		waf, err := GetOrCreateSharedWAFFromConfig(Config{
+			Directives: "SecResponseBodyAccess Off\nInclude " + hostDir + "/*.conf",
+			UserFS:     os.DirFS(t.TempDir()),
+		}, logger.GetLogger())
+		require.NoError(t, err)
+		tx := waf.NewTransaction()
+		defer func() { require.NoError(t, tx.Close()) }()
+		require.True(t, tx.IsResponseBodyAccessible())
+	})
+
+	t.Run("user_fs error", func(t *testing.T) {
+		// mergefs panics on a ReadFile error that wraps no other.
+		file := filepath.Join(t.TempDir(), "a.conf")
+		_, err := GetOrCreateSharedWAFFromConfig(Config{Directives: "Include " + file, UserFS: errFS{}}, logger.GetLogger())
 		require.ErrorContains(t, err, "boom")
 	})
 
@@ -121,6 +215,26 @@ func TestGetOrCreateSharedWAFFromConfig(t *testing.T) {
 		require.Nil(t, waf)
 	})
 }
+
+func TestUserFSGlobPreservesCallerMatches(t *testing.T) {
+	caller := reusedGlobFS{matches: []string{"rules/a.conf"}}
+	fsys := userFS{caller}
+
+	matches, err := fsys.Glob("/rules/*.conf")
+	require.NoError(t, err)
+	require.Equal(t, []string{"/rules/a.conf"}, matches)
+
+	matches, err = fsys.Glob("rules/*.conf")
+	require.NoError(t, err)
+	require.Equal(t, []string{"rules/a.conf"}, matches)
+}
+
+type reusedGlobFS struct {
+	fs.FS
+	matches []string
+}
+
+func (f reusedGlobFS) Glob(string) ([]string, error) { return f.matches, nil }
 
 // Coraza logs "Transaction started" at debug level for every transaction.
 func TestNewWAF_DebugLog(t *testing.T) {
@@ -205,39 +319,7 @@ func TestNewDebugLogger_Levels(t *testing.T) {
 	}, got)
 }
 
-func TestCustomFS(t *testing.T) {
-	crs, err := lookupCRSBundle("")
-	require.NoError(t, err)
-	fsys := customFS{embedded: crs.embeddedFS, custom: fstest.MapFS{"extra/a.conf": {Data: []byte("a")}}}
+// errFS fails every Open with an error that wraps no other.
+type errFS struct{}
 
-	for _, name := range []string{"@coraza.conf", "/extra/a.conf", "extra/a.conf", "/"} {
-		f, openErr := fsys.Open(name)
-		require.NoError(t, openErr, name)
-		require.NoError(t, f.Close())
-	}
-	_, err = fsys.Open("/missing.conf")
-	require.ErrorIs(t, err, fs.ErrNotExist)
-	_, err = fsys.ReadFile("/missing.conf")
-	require.ErrorIs(t, err, fs.ErrNotExist)
-	require.ErrorContains(t, err, "/missing.conf")
-
-	boom := errors.New("boom")
-	for _, failing := range []customFS{
-		{embedded: errFS{boom}, custom: fstest.MapFS{}},
-		{embedded: crs.embeddedFS, custom: errFS{boom}},
-	} {
-		_, err = failing.Open("/a.conf")
-		require.ErrorIs(t, err, boom)
-		_, err = failing.ReadFile("/a.conf")
-		require.ErrorIs(t, err, boom)
-		require.NotErrorIs(t, err, fs.ErrNotExist)
-		_, err = failing.Glob("/*.conf")
-		require.ErrorIs(t, err, boom)
-	}
-}
-
-type errFS struct{ err error }
-
-func (e errFS) Open(string) (fs.File, error) { return nil, e.err }
-
-func (e errFS) Glob(string) ([]string, error) { return nil, e.err }
+func (errFS) Open(string) (fs.File, error) { return nil, errors.New("boom") }
