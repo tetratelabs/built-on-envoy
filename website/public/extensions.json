@@ -655,7 +655,7 @@
   },
   {
     "name": "header-case",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "categories": [
       "Traffic Control"
     ],
@@ -698,7 +698,7 @@
   },
   {
     "name": "ip-restriction",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "categories": [
       "Security"
     ],
@@ -864,7 +864,7 @@
   },
   {
     "name": "lookup",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "parent": "dns-gateway",
     "categories": [
       "Network",
@@ -904,7 +904,7 @@
     ],
     "minEnvoyVersion": "1.38.0",
     "maxEnvoyVersion": "1.39.0",
-    "composerVersion": "0.2.1",
+    "composerVersion": "0.2.2",
     "sourcePath": "dns-gateway/manifests/lookup",
     "configReferencePath": "/docs/reference/extensions#lookup"
   },
@@ -1200,7 +1200,7 @@
   },
   {
     "name": "resolver",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "parent": "dns-gateway",
     "categories": [
       "Network",
@@ -1240,7 +1240,7 @@
     ],
     "minEnvoyVersion": "1.38.0",
     "maxEnvoyVersion": "1.39.0",
-    "composerVersion": "0.2.1",
+    "composerVersion": "0.2.2",
     "sourcePath": "dns-gateway/manifests/resolver",
     "configReferencePath": "/docs/reference/extensions#resolver"
   },
@@ -1305,7 +1305,7 @@
   },
   {
     "name": "switchyard",
-    "version": "0.1.3",
+    "version": "0.1.4",
     "categories": [
       "AI",
       "Traffic Control"

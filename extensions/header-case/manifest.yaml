@@ -4,7 +4,7 @@
 # the root of the repo.
 
 name: header-case
-version: 0.1.1
+version: 0.1.2
 minEnvoyVersion: 1.40.0
 categories:
   - Traffic Control
