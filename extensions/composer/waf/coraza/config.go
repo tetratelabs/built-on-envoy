@@ -7,10 +7,13 @@
 package coraza
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"log"
 	"os"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/corazawaf/coraza/v3"
@@ -27,6 +30,9 @@ type Config struct {
 	// CRSVersion selects the OWASP CRS version the directives are resolved against.
 	// Supported values are "lts" and "latest". Empty selects the default one.
 	CRSVersion string
+	// FS, if set, replaces the local filesystem for included and data files.
+	// Leading "/" is stripped so standard io/fs filesystems work directly.
+	FS fs.FS
 }
 
 // GetOrCreateSharedWAFFromConfig returns the WAF built from cfg. The WAF is shared: a live one
@@ -41,7 +47,69 @@ func GetOrCreateSharedWAFFromConfig(cfg Config, l *zap.Logger) (*SharedWAF, erro
 		// An alias or the default: show which CRS version it selects, since upgrades can move it.
 		l.Info("using OWASP CRS "+crs.version, zap.String("crs_version", cfg.CRSVersion))
 	}
-	return crs.wafs.getOrCreate(cfg.Directives, l, crs.fs)
+	root := crs.fs
+	if cfg.FS != nil {
+		root = customFS{embedded: crs.embeddedFS, custom: cfg.FS}
+	}
+	return crs.wafs.getOrCreate(cfg.Directives, l, root)
+}
+
+// customFS reads embedded files first, then custom with leading "/" stripped.
+type customFS struct {
+	embedded, custom fs.FS
+}
+
+func notFound(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid)
+}
+
+func (f customFS) Open(name string) (fs.File, error) {
+	file, err := f.embedded.Open(name)
+	if err == nil || !notFound(err) {
+		return file, err
+	}
+	return f.custom.Open(cleanFSPath(name))
+}
+
+func (f customFS) ReadFile(name string) ([]byte, error) {
+	content, err := fs.ReadFile(f.embedded, name)
+	if err == nil || !notFound(err) {
+		return content, err
+	}
+	content, err = fs.ReadFile(f.custom, cleanFSPath(name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return content, err
+}
+
+func (f customFS) Glob(pattern string) ([]string, error) {
+	m1, err := fs.Glob(f.embedded, pattern)
+	if err != nil {
+		return nil, err
+	}
+	m2, err := fs.Glob(f.custom, cleanFSPath(pattern))
+	if err != nil {
+		return nil, err
+	}
+	abs := strings.HasPrefix(pattern, "/")
+	for _, m := range m2 {
+		if abs {
+			m = "/" + m
+		}
+		if !slices.Contains(m1, m) {
+			m1 = append(m1, m)
+		}
+	}
+	return m1, nil
+}
+
+func cleanFSPath(name string) string {
+	name = strings.TrimPrefix(path.Clean(name), "/")
+	if name == "" {
+		return "."
+	}
+	return name
 }
 
 // newWAF creates a new WAF, reading included and data files from root.

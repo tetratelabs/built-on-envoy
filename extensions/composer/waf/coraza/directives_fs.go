@@ -48,22 +48,25 @@ func init() {
 type crsBundle struct {
 	// version is the exact CRS version, e.g. "4.25.2".
 	version string
-	// fs merges, in order of precedence:
+	// embeddedFS merges, in order of precedence:
 	//  1. Embedded directives — tailored configurations shipped with this extension
 	//  2. CRS setup — @crs-setup.conf tailored for this CRS version
 	//  3. CRS rules — upstream unmodified OWASP CRS rules and setup file
 	//  4. coraza-coreruleset coraza/v3 module — upstream unmodified Coraza recommended config
-	//  5. Local filesystem — support for user-provided directive files
+	embeddedFS fs.FS
+	// fs is embeddedFS with the local filesystem as fallback.
 	fs fs.FS
 	// wafs caches the WAFs built from fs.
 	wafs *sharedWAFCache
 }
 
 func newCRSBundle(e crsregistry.Entry) *crsBundle {
+	embedded := mergefs.Merge(embeddedConfigs, directivesFS{e.Setup}, crsRulesFS{crsRulesView{e.Rules, e.LTSNames}}, corazaconf.FS)
 	return &crsBundle{
-		version: e.Version.Version,
-		fs:      mergefs.Merge(embeddedConfigs, directivesFS{e.Setup}, crsRulesFS{crsRulesView{e.Rules, e.LTSNames}}, corazaconf.FS, io.OSFS),
-		wafs:    newSharedWAFCache(),
+		version:    e.Version.Version,
+		embeddedFS: embedded,
+		fs:         mergefs.Merge(embedded, io.OSFS),
+		wafs:       newSharedWAFCache(),
 	}
 }
 

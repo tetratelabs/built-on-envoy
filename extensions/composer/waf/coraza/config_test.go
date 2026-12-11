@@ -7,10 +7,13 @@ package coraza
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"github.com/corazawaf/coraza/v3/debuglog"
 	"github.com/stretchr/testify/require"
@@ -78,6 +81,38 @@ func TestGetOrCreateSharedWAFFromConfig(t *testing.T) {
 				require.Nil(t, waf)
 			})
 		}
+	})
+
+	t.Run("FS", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"extra/a.conf":  {Data: []byte("SecResponseBodyAccess On\n")},
+			"root.conf":     {Data: []byte("SecResponseBodyAccess On\n")},
+			"nested/n.conf": {Data: []byte("Include @coraza.conf\n")},
+		}
+		for _, include := range []string{"/extra/a.conf", "extra/a.conf", "/extra/*.conf", "/*.conf", "/nested/n.conf"} {
+			cfg := Config{Directives: "Include " + include}
+			waf, err := GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
+			require.False(t, err == nil && waf.NewTransaction().IsResponseBodyAccessible(), include)
+			cfg.FS = fsys
+			waf, err = GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
+			require.NoError(t, err, include)
+			require.True(t, waf.NewTransaction().IsResponseBodyAccessible(), include)
+		}
+	})
+
+	t.Run("FS replaces the local filesystem", func(t *testing.T) {
+		cfg := Config{Directives: "Include testdata/custom-rule.conf"}
+		_, err := GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
+		require.NoError(t, err)
+		cfg.FS = fstest.MapFS{}
+		_, err = GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
+		require.ErrorContains(t, err, "testdata/custom-rule.conf")
+	})
+
+	t.Run("FS error", func(t *testing.T) {
+		cfg := Config{Directives: "Include /a.conf", FS: errFS{errors.New("boom")}}
+		_, err := GetOrCreateSharedWAFFromConfig(cfg, logger.GetLogger())
+		require.ErrorContains(t, err, "boom")
 	})
 
 	t.Run("error", func(t *testing.T) {
@@ -169,3 +204,40 @@ func TestNewDebugLogger_Levels(t *testing.T) {
 		{zapcore.InfoLevel, "trace entry", "trace"},
 	}, got)
 }
+
+func TestCustomFS(t *testing.T) {
+	crs, err := lookupCRSBundle("")
+	require.NoError(t, err)
+	fsys := customFS{embedded: crs.embeddedFS, custom: fstest.MapFS{"extra/a.conf": {Data: []byte("a")}}}
+
+	for _, name := range []string{"@coraza.conf", "/extra/a.conf", "extra/a.conf", "/"} {
+		f, openErr := fsys.Open(name)
+		require.NoError(t, openErr, name)
+		require.NoError(t, f.Close())
+	}
+	_, err = fsys.Open("/missing.conf")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	_, err = fsys.ReadFile("/missing.conf")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorContains(t, err, "/missing.conf")
+
+	boom := errors.New("boom")
+	for _, failing := range []customFS{
+		{embedded: errFS{boom}, custom: fstest.MapFS{}},
+		{embedded: crs.embeddedFS, custom: errFS{boom}},
+	} {
+		_, err = failing.Open("/a.conf")
+		require.ErrorIs(t, err, boom)
+		_, err = failing.ReadFile("/a.conf")
+		require.ErrorIs(t, err, boom)
+		require.NotErrorIs(t, err, fs.ErrNotExist)
+		_, err = failing.Glob("/*.conf")
+		require.ErrorIs(t, err, boom)
+	}
+}
+
+type errFS struct{ err error }
+
+func (e errFS) Open(string) (fs.File, error) { return nil, e.err }
+
+func (e errFS) Glob(string) ([]string, error) { return nil, e.err }
