@@ -162,8 +162,6 @@ func TestDebugLocalRust(t *testing.T) {
 	proxyPort, adminPort, debugPort := ports[0], ports[1], ports[2]
 	internaltesting.RunBoe(t, cliBin, "debug", proxyPort, adminPort,
 		"--debug-port", strconv.Itoa(debugPort),
-		// The minimum Envoy version of ip-restriction does not support the generated dynamic module config.
-		"--envoy-version", "1.38.0",
 		"--local", extensionDir,
 		"--config", `{"deny_addresses":["192.168.1.50"]}`,
 	)

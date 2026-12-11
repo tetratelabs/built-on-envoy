@@ -116,16 +116,17 @@ func TestRustRemoteExtension(t *testing.T) {
 	internaltesting.SkipIfTestRegistryNotConfigured(t)
 
 	// Run the remote extension.
-	// This will resolve the latest tag of the extension, download it to
+	// This will download the pinned version of the extension to
 	// the data directory, and execute it from there.
 	ports := internaltesting.FreePorts(t, 2)
 	proxyPort := ports[0]
 	internaltesting.RunEnvoy(t, cliBin, proxyPort, ports[1],
 		"--log-level", "dynamic_modules:debug",
-		// The minimum Envoy version of ip-restriction does not support the generated dynamic module config
-		// as we generate it by default.
+		// Pin the extension version so the test does not depend on what is published as latest: 0.2.1 is built
+		// against an SDK that loads on Envoy 1.38, and its minimum Envoy version does not support the generated
+		// dynamic module config as we generate it by default.
 		"--envoy-version", "1.38.0",
-		"--extension", "ip-restriction",
+		"--extension", "ip-restriction:0.2.1",
 		"--config", `{"deny_addresses": ["192.168.1.50"]}`)
 
 	// Set X-Forwarded-For header to an IP address that should be denied by the ip-restriction extension.
