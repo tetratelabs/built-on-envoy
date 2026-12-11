@@ -79,6 +79,7 @@ func TestGetOrCreateSharedWAFFromConfig(t *testing.T) {
 			t.Run(v, func(t *testing.T) {
 				waf, err := GetOrCreateSharedWAFFromConfig(Config{Directives: "Include @coraza.conf", CRSVersion: v}, logger.GetLogger())
 				require.EqualError(t, err, want)
+				require.ErrorIs(t, err, ErrUnsupportedCRSVersion)
 				require.Nil(t, waf)
 			})
 		}
@@ -212,6 +213,7 @@ func TestGetOrCreateSharedWAFFromConfig(t *testing.T) {
 	t.Run("error", func(t *testing.T) {
 		waf, err := GetOrCreateSharedWAFFromConfig(Config{Directives: "foo"}, logger.GetLogger())
 		require.ErrorContains(t, err, "failed to create WAF")
+		require.NotErrorIs(t, err, ErrUnsupportedCRSVersion)
 		require.Nil(t, waf)
 	})
 }

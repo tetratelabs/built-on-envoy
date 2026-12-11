@@ -75,6 +75,7 @@ func newWAFFactoryFromConfig(t *testing.T, ctrl *gomock.Controller, config map[s
 	configHandle.EXPECT().DefineCounter("waf_tx_blocked", "authority", "phase", "rule_id").Return(shared.MetricID(2), shared.MetricsSuccess)
 	configHandle.EXPECT().DefineHistogram("waf_tx_duration").Return(shared.MetricID(3), shared.MetricsSuccess)
 	configHandle.EXPECT().DefineGauge("waf_tx_active").Return(shared.MetricID(4), shared.MetricsSuccess)
+	expectConfigLoaded(configHandle)
 
 	factory, err := (&wafPluginConfigFactory{}).Create(configHandle, configBytes)
 	require.NoError(t, err)

@@ -124,3 +124,40 @@ func (m *metrics) RecordMatchedRules(h shared.HttpFilterHandle, authority string
 		)
 	}
 }
+
+// configLoadFailure is the reason tag of waf_config_load_failed: why a filter configuration was refused.
+type configLoadFailure string
+
+const (
+	// configLoadFailureConfig: the filter configuration is invalid (JSON, mode, metrics or metadata).
+	configLoadFailureConfig configLoadFailure = "config"
+	// configLoadFailureCRSVersion: the crs_version setting selects no CRS version.
+	configLoadFailureCRSVersion configLoadFailure = "crs_version"
+	// configLoadFailureDirectives: Coraza refused the directives, included files among them.
+	configLoadFailureDirectives configLoadFailure = "directives"
+)
+
+// configLoadFailures are every reason waf_config_load_failed is tagged with.
+var configLoadFailures = []configLoadFailure{configLoadFailureConfig, configLoadFailureCRSVersion, configLoadFailureDirectives}
+
+// newConfigLoadFailedMetric defines waf_config_load_failed, which counts the filter configurations
+// that were refused, by reason. Every filter configuration defines it: a refused one to count itself,
+// an accepted one to hold the series (see recordConfigLoaded).
+func newConfigLoadFailedMetric(h shared.HttpFilterConfigHandle) *pkg.Metric {
+	return pkg.NewMetric(h, h.DefineCounter, "waf_config_load_failed", "reason")
+}
+
+// recordConfigLoadFailed counts a refused filter configuration and returns err unchanged.
+func recordConfigLoadFailed(h shared.HttpFilterConfigHandle, m *pkg.Metric, reason configLoadFailure, err error) error {
+	m.Record(h, h.IncrementCounterValue, 1, string(reason))
+	return err
+}
+
+// recordConfigLoaded creates every reason series of waf_config_load_failed at 0 for an accepted filter
+// configuration. A tagged series exists only once it is incremented, and Envoy drops the series of a
+// refused configuration with it unless a live configuration holds the same series.
+func recordConfigLoaded(h shared.HttpFilterConfigHandle, m *pkg.Metric) {
+	for _, reason := range configLoadFailures {
+		m.Record(h, h.IncrementCounterValue, 0, string(reason))
+	}
+}

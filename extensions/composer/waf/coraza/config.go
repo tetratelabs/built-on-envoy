@@ -36,6 +36,10 @@ type Config struct {
 	UserFS fs.FS
 }
 
+// ErrUnsupportedCRSVersion is wrapped by the error GetOrCreateSharedWAFFromConfig returns when crs_version
+// selects no CRS version, so callers can tell it apart with errors.Is.
+var ErrUnsupportedCRSVersion = errors.New("unsupported crs_version")
+
 // GetOrCreateSharedWAFFromConfig returns the WAF built from cfg. The WAF is shared: a live one
 // built from the same directives and CRS version is reused if the files it was built from are
 // unchanged.

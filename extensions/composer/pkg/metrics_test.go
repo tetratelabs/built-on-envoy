@@ -141,3 +141,17 @@ func TestRecord_FailureUnknownErrorLogs(t *testing.T) {
 
 	m.Record(filterHandle, filterHandle.IncrementCounterValue, 1)
 }
+
+func TestRecord_ConfigHandle(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	// A metric recorded by the filter configuration itself, outside any stream.
+	configHandle := mocks.NewMockHttpFilterConfigHandle(ctrl)
+	configHandle.EXPECT().IncrementCounterValue(shared.MetricID(9), uint64(1), "v1").Return(shared.MetricsFrozen)
+	configHandle.EXPECT().Log(shared.LogLevelError, "Failed to record metric: frozen")
+
+	m := &Metric{id: shared.MetricID(9), enabled: true}
+
+	m.Record(configHandle, configHandle.IncrementCounterValue, 1, "v1")
+}
