@@ -141,7 +141,8 @@ jobs:
       - uses: taiki-e/install-action@cargo-deny
       - run: cargo deny check bans licenses sources
       # New RustSec advisories are published independently of changes in this repository, so
-      # report them here without blocking merges. The nightly Rust dependency scan fails on them.
+      # report them here without blocking merges. The nightly Rust dependency scan uploads them to
+      # the repository's code scanning alerts.
       - run: cargo deny check advisories
         continue-on-error: true
 

@@ -6,8 +6,8 @@
 name: Rust Dependency Scan
 
 on:
-  # Run nightly so new RustSec advisories against the locked dependencies show up as a failed run,
-  # even when no Rust code changes.
+  # Run nightly scans to upload new RustSec advisories against the locked dependencies to the
+  # security advisories, even when no Rust code changes.
   schedule:
     - cron: "0 1 * * *"
   workflow_dispatch: {}
@@ -15,8 +15,29 @@ on:
 jobs:
   advisories:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@cargo-deny
+
+      # Do not fail the build if advisories are found, as we want to upload the report to the security
+      # advisories regardless. cargo-deny reports absolute paths, so make them relative to the
+      # repository root for code scanning.
+      - name: Scan dependencies
+        run: |
+          cargo deny --format sarif check advisories > cargo-deny-raw.sarif || true
+          jq --arg root "${GITHUB_WORKSPACE}/" \
+            '(.. | .artifactLocation? | objects | .uri) |= ltrimstr($root)' \
+            cargo-deny-raw.sarif > cargo-deny.sarif
       - run: cargo deny check advisories
+        continue-on-error: true  # Always print the report to the stdout.
+      # Do not upload the security advisories on every run.
+      # Upload the security advisories only for the nightly scans.
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ github.event_name == 'schedule' }}
+        with:
+          sarif_file: cargo-deny.sarif
+          category: cargo-deny
