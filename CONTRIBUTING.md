@@ -47,9 +47,11 @@ cargo deny check bans licenses sources      # the checks that block pull request
 cargo deny check advisories                 # known vulnerabilities, unmaintained and yanked crates
 ```
 
-Advisories do not block pull requests, because new ones are published independently of the
-code; a nightly workflow uploads them to the repository's code scanning alerts instead. To accept
-an advisory, add its ID with a reason to `[advisories].ignore` in `deny.toml`.
+Pull requests only run the bans, licenses and sources checks. Advisories are published
+independently of the code, so a nightly workflow checks them instead and uploads the results to
+the repository's code scanning alerts. Run the advisories check locally when you add or update
+dependencies. To accept an advisory, add its ID with a reason to `[advisories].ignore` in
+`deny.toml`.
 
 Source-only extension images contain standalone crates and do not include the root
 workspace lockfile. Dependency resolution when compiling those images is independent

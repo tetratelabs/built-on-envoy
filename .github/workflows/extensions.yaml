@@ -131,6 +131,8 @@ jobs:
     secrets: inherit
 
   # Checks the whole Rust workspace (licenses, banned crates, allowed sources) against deny.toml.
+  # RustSec advisories are published independently of changes in this repository, so they are not
+  # checked here; the nightly Rust dependency scan uploads them to code scanning.
   rust-dependencies:
     needs: discover
     if: ${{ needs.discover.outputs.rust-extensions != '[]' }}
@@ -140,11 +142,6 @@ jobs:
       - uses: ./.github/actions/setup-rust
       - uses: taiki-e/install-action@cargo-deny
       - run: cargo deny check bans licenses sources
-      # New RustSec advisories are published independently of changes in this repository, so
-      # report them here without blocking merges. The nightly Rust dependency scan uploads them to
-      # the repository's code scanning alerts.
-      - run: cargo deny check advisories
-        continue-on-error: true
 
   go-checks:
     needs: discover
