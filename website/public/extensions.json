@@ -864,7 +864,7 @@
   },
   {
     "name": "lookup",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "parent": "dns-gateway",
     "categories": [
       "Network",
@@ -904,7 +904,7 @@
     ],
     "minEnvoyVersion": "1.38.0",
     "maxEnvoyVersion": "1.39.0",
-    "composerVersion": "0.2.2",
+    "composerVersion": "0.2.3",
     "sourcePath": "dns-gateway/manifests/lookup",
     "configReferencePath": "/docs/reference/extensions#lookup"
   },
@@ -1200,7 +1200,7 @@
   },
   {
     "name": "resolver",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "parent": "dns-gateway",
     "categories": [
       "Network",
@@ -1240,7 +1240,7 @@
     ],
     "minEnvoyVersion": "1.38.0",
     "maxEnvoyVersion": "1.39.0",
-    "composerVersion": "0.2.2",
+    "composerVersion": "0.2.3",
     "sourcePath": "dns-gateway/manifests/resolver",
     "configReferencePath": "/docs/reference/extensions#resolver"
   },
@@ -1305,7 +1305,7 @@
   },
   {
     "name": "switchyard",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "categories": [
       "AI",
       "Traffic Control"
