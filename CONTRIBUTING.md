@@ -37,6 +37,22 @@ manifest changes; repository checks and binary release builds use `--locked`.
 For an intentional dependency update, run `cargo update` from the repository root
 and review the lockfile diff. The same toolchain pin is used by CI and the CLI image.
 
+The dependency policy in `deny.toml` (allowed licenses and sources, banned crates and
+RustSec advisories) is checked with [cargo-deny](https://embarkstudios.github.io/cargo-deny/).
+Install it with `cargo install --locked cargo-deny` and run it from the repository root:
+
+```shell
+cargo deny check                            # every check
+cargo deny check bans licenses sources      # the checks that block pull requests
+cargo deny check advisories                 # known vulnerabilities, unmaintained and yanked crates
+```
+
+Pull requests only run the bans, licenses and sources checks. Advisories are published
+independently of the code, so a nightly workflow checks them instead and uploads the results to
+the repository's code scanning alerts. Run the advisories check locally when you add or update
+dependencies. To accept an advisory, add its ID with a reason to `[advisories].ignore` in
+`deny.toml`.
+
 Source-only extension images contain standalone crates and do not include the root
 workspace lockfile. Dependency resolution when compiling those images is independent
 of the repository's locked builds.

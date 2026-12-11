@@ -1,0 +1,60 @@
+# Copyright Built On Envoy
+# SPDX-License-Identifier: Apache-2.0
+# The full text of the Apache license is available in the LICENSE file at
+# the root of the repo.
+
+# cargo-deny policy for the Rust workspace. See https://embarkstudios.github.io/cargo-deny/
+# Run it with `cargo deny check` from the repository root (see CONTRIBUTING.md).
+
+[graph]
+# Check the platforms the native extensions are released for, so dependencies that only
+# exist on other targets (Windows, wasm, Android) don't add noise.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+# Fail on every RustSec advisory (vulnerable, unmaintained, unsound, yanked).
+# To accept one, add it here with the reason and a link to the tracking issue:
+#   { id = "RUSTSEC-YYYY-NNNN", reason = "..." },
+ignore = []
+
+[licenses]
+# Permissive licenses compatible with distributing the extensions under Apache-2.0.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# The workspace's own crates are not published.
+ignore = true
+
+[bans]
+# Several versions of a crate are expected (each extension pins its own Envoy SDK revision),
+# so report duplicates without failing.
+multiple-versions = "warn"
+# Git dependencies (the Envoy SDK, Switchyard) have no version requirement, so cargo-deny
+# treats them as wildcards. They are pinned by `rev` and restricted by [sources] below.
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    "https://github.com/envoyproxy/envoy",
+    "https://github.com/NVIDIA-NeMo/Switchyard.git",
+]

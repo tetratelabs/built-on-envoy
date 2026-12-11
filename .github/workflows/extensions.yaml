@@ -31,6 +31,7 @@ jobs:
               - 'extensions/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'deny.toml'
               - 'rust-toolchain.toml'
               - '.github/actions/setup-rust/**'
               - '.github/workflows/extensions-rust.yaml'
@@ -129,6 +130,19 @@ jobs:
       extensions: ${{ needs.discover.outputs.rust-extensions }}
     secrets: inherit
 
+  # Checks the whole Rust workspace (licenses, banned crates, allowed sources) against deny.toml.
+  # RustSec advisories are published independently of changes in this repository, so they are not
+  # checked here; the nightly Rust dependency scan uploads them to code scanning.
+  rust-dependencies:
+    needs: discover
+    if: ${{ needs.discover.outputs.rust-extensions != '[]' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+      - uses: taiki-e/install-action@cargo-deny
+      - run: cargo deny check bans licenses sources
+
   go-checks:
     needs: discover
     if: ${{ needs.discover.outputs.has-composer == 'true' }}
@@ -201,6 +215,7 @@ jobs:
     needs:
       - discover
       - rust-checks
+      - rust-dependencies
       - go-checks
       - extproc-checks
       - wasm-checks
