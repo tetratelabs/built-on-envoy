@@ -86,10 +86,12 @@ func (f *wafPluginConfigFactory) Create(handle shared.HttpFilterConfigHandle, un
 	if len(unparsedConfig) > 0 {
 		var err error
 		if cfg, err = parseConfig(unparsedConfig, logger.GetLogger()); err != nil {
-			return nil, recordConfigLoadFailed(handle, loadFailed, configLoadFailureConfig, err)
+			recordConfigLoadFailed(handle, loadFailed, configLoadFailureConfig)
+			return nil, err
 		}
 		if wafConfig, err = waf.GetOrCreateSharedWAFFromConfig(cfg.engine, logger.GetLogger()); err != nil {
-			return nil, recordConfigLoadFailed(handle, loadFailed, sharedWAFFailure(err), err)
+			recordConfigLoadFailed(handle, loadFailed, sharedWAFFailure(err))
+			return nil, err
 		}
 	}
 

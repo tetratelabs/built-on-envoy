@@ -147,10 +147,9 @@ func newConfigLoadFailedMetric(h shared.HttpFilterConfigHandle) *pkg.Metric {
 	return pkg.NewMetric(h, h.DefineCounter, "waf_config_load_failed", "reason")
 }
 
-// recordConfigLoadFailed counts a refused filter configuration and returns err unchanged.
-func recordConfigLoadFailed(h shared.HttpFilterConfigHandle, m *pkg.Metric, reason configLoadFailure, err error) error {
+// recordConfigLoadFailed counts a refused filter configuration.
+func recordConfigLoadFailed(h shared.HttpFilterConfigHandle, m *pkg.Metric, reason configLoadFailure) {
 	m.Record(h, h.IncrementCounterValue, 1, string(reason))
-	return err
 }
 
 // recordConfigLoaded creates every reason series of waf_config_load_failed at 0 for an accepted filter
