@@ -48,13 +48,14 @@ func newMetricsTestConfigHandleTags(ctrl *gomock.Controller, blockedTags ...any)
 }
 
 // newMetricsTestFactory creates a filter factory from metricsTestDirectives (unless config sets its
-// own) and the given settings.
+// own) and the given settings, expecting an accepted configuration on waf_config_load_failed.
 func newMetricsTestFactory(t *testing.T, configHandle *mocks.MockHttpFilterConfigHandle, config map[string]any) shared.HttpFilterFactory {
 	t.Helper()
 	full := map[string]any{"directives": metricsTestDirectives}
 	maps.Copy(full, config)
 	configBytes, err := json.Marshal(full)
 	require.NoError(t, err)
+	expectConfigLoaded(configHandle)
 	factory, err := (&wafPluginConfigFactory{}).Create(configHandle, configBytes)
 	require.NoError(t, err)
 	return factory
@@ -182,8 +183,10 @@ func Test_InvalidMetricsConfigRejectsFilterConfig(t *testing.T) {
 		{"authority_label": "none", "rule_matches": "yes"},
 	} {
 		ctrl := gomock.NewController(t)
-		// No expectations: the filter config must be rejected before any metric is defined.
+		// The filter config is rejected before any WAF metric is defined: only waf_config_load_failed is,
+		// and it counts the refusal.
 		configHandle := mocks.NewMockHttpFilterConfigHandle(ctrl)
+		expectConfigLoadFailed(configHandle, "config")
 		configBytes, err := json.Marshal(map[string]any{"directives": metricsTestDirectives, "metrics": metrics})
 		require.NoError(t, err)
 		_, err = (&wafPluginConfigFactory{}).Create(configHandle, configBytes)

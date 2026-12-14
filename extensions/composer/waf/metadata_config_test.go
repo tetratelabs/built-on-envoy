@@ -122,8 +122,11 @@ func Test_InvalidMetadataConfigRejectsFilterConfig(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			config := []byte(`{"directives": ["SecRuleEngine On"], "metadata": ` + metadata + `}`)
 
-			// No expectations: the filter config must be rejected before any metric is defined.
-			_, err := (&wafPluginConfigFactory{}).Create(mocks.NewMockHttpFilterConfigHandle(ctrl), config)
+			// The filter config is rejected before any WAF metric is defined: only waf_config_load_failed is,
+			// and it counts the refusal.
+			configHandle := mocks.NewMockHttpFilterConfigHandle(ctrl)
+			expectConfigLoadFailed(configHandle, "config")
+			_, err := (&wafPluginConfigFactory{}).Create(configHandle, config)
 			require.ErrorContains(t, err, "invalid metadata")
 
 			_, err = (&wafPluginConfigFactory{}).CreatePerRoute(config)

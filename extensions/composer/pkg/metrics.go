@@ -46,8 +46,12 @@ func NewMetric(
 // Record is a helper function to record a metric value taking into account that
 // the metric could not be defined successfully. If the metric is not initialized
 // (i.e., has an ID of 0), it logs a trace message and skips recording.
+// The handle is the one recordFunc belongs to: a shared.HttpFilterHandle per stream, or a
+// shared.HttpFilterConfigHandle for metrics recorded by the filter configuration itself.
 func (m *Metric) Record(
-	handle shared.HttpFilterHandle,
+	handle interface {
+		Log(level shared.LogLevel, format string, args ...any)
+	},
 	recordFunc func(shared.MetricID, uint64, ...string) shared.MetricsResult,
 	value uint64,
 	tags ...string,

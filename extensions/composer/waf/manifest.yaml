@@ -205,6 +205,7 @@ longDescription: |
   | `waf_tx_blocked` | `authority`, `phase`, `rule_id` | Counter | Total amount of transactions blocked by the WAF. The `rule_id` will not be set if the request is not blocked by a concrete rule but by a WAF internal error. |
   | `waf_tx_duration` | - | Histogram | Duration of WAF processing the transaction, in microseconds. |
   | `waf_rule_matched` | `phase`, `rule_id` | Counter | Only with `metrics.rule_matches` enabled. `authority` only when `authority_label` is `route_name` or `virtual_host_name`. See below. |
+  | `waf_config_load_failed` | `reason` | Counter | Filter configurations the WAF refused. See Refused configurations. |
 
   ### Authority tag
 
@@ -256,6 +257,24 @@ longDescription: |
     "metrics": {"authority_label": "route_name", "rule_matches": true}
   }
   ```
+
+  ### Refused configurations
+
+  `waf_config_load_failed` counts the filter configurations the WAF refused, by `reason`:
+
+  - `config`: the filter configuration is invalid: not JSON, or an invalid `mode`, `metrics` or `metadata`.
+  - `crs_version`: `crs_version` selects no CRS version.
+  - `directives`: Coraza refused the directives or a file they include.
+
+  Envoy then rejects the update and keeps serving the previous configuration. Why it was refused is only in
+  Envoy's log, as `Failed to load configuration: ...`. Every accepted filter configuration creates the three
+  series at 0. There is one series per reason for the whole Envoy, not one per listener.
+
+  Envoy keeps the counter only while an accepted configuration of this filter is live, so a refused first
+  configuration is not counted here. Envoy's own `dynamic_modules.config_init_error` counts every refused
+  configuration, the first one included, but without the reason. A refused per-route configuration is not
+  counted here either, because the WAF has no handle to count it with: Envoy counts it in
+  `dynamic_modules.per_route_config_error`.
 
   ### Histogram resolution
 

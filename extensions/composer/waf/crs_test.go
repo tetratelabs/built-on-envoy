@@ -167,6 +167,11 @@ func Test_MandatoryRuleIDCheck(t *testing.T) {
 			configHandle.EXPECT().DefineCounter(gomock.Any()).Return(shared.MetricID(2), shared.MetricsSuccess).AnyTimes()
 			configHandle.EXPECT().DefineHistogram(gomock.Any()).Return(shared.MetricID(3), shared.MetricsSuccess).AnyTimes()
 			configHandle.EXPECT().DefineGauge(gomock.Any()).Return(shared.MetricID(4), shared.MetricsSuccess).AnyTimes()
+			if tc.wantErr {
+				configHandle.EXPECT().IncrementCounterValue(shared.MetricID(1), uint64(1), "directives").Return(shared.MetricsSuccess)
+			} else {
+				configHandle.EXPECT().IncrementCounterValue(shared.MetricID(1), uint64(0), gomock.Any()).Return(shared.MetricsSuccess).Times(3)
+			}
 
 			_, err = (&wafPluginConfigFactory{}).Create(configHandle, configBytes)
 			if tc.wantErr {

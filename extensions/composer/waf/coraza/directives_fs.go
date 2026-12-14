@@ -104,7 +104,7 @@ func (s *crsBundleSet) lookup(version string) (*crsBundle, error) {
 	if b, ok := s.aliases[version]; ok {
 		return b, nil
 	}
-	err := fmt.Errorf("unsupported crs_version %q, supported values are: %s", version, strings.Join(s.values(), ", "))
+	err := fmt.Errorf("%w %q, supported values are: %s", ErrUnsupportedCRSVersion, version, strings.Join(s.values(), ", "))
 	if by := s.aliasesOf(version); len(by) > 0 {
 		// An embedded version, not selectable by its number: say which alias selects it.
 		err = fmt.Errorf("%w; CRS %s is selected by %s", err, version, strings.Join(by, " or "))

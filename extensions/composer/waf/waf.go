@@ -7,6 +7,7 @@
 package waf
 
 import (
+	"errors"
 	"net"
 	"strconv"
 	"strings"
@@ -79,13 +80,17 @@ type wafPluginConfigFactory struct {
 func (f *wafPluginConfigFactory) Create(handle shared.HttpFilterConfigHandle, unparsedConfig []byte) (shared.HttpFilterFactory, error) {
 	var cfg config
 	var wafConfig *waf.SharedWAF
+	// Defined first, so that a refusal at any step below is counted.
+	loadFailed := newConfigLoadFailedMetric(handle)
 
 	if len(unparsedConfig) > 0 {
 		var err error
 		if cfg, err = parseConfig(unparsedConfig, logger.GetLogger()); err != nil {
+			recordConfigLoadFailed(handle, loadFailed, configLoadFailureConfig)
 			return nil, err
 		}
 		if wafConfig, err = waf.GetOrCreateSharedWAFFromConfig(cfg.engine, logger.GetLogger()); err != nil {
+			recordConfigLoadFailed(handle, loadFailed, sharedWAFFailure(err))
 			return nil, err
 		}
 	}
@@ -94,15 +99,28 @@ func (f *wafPluginConfigFactory) Create(handle shared.HttpFilterConfigHandle, un
 		handle.Log(shared.LogLevelInfo, "waf: empty filter config")
 	}
 
-	return &wafPluginFactory{
+	factory := &wafPluginFactory{
 		config:             wafConfig,
 		mode:               cfg.mode,
 		requestURIPathOnly: cfg.requestURIPathOnly,
 		metrics:            newMetrics(handle, cfg.metrics),
 		metadata:           cfg.metadata,
-	}, nil
+	}
+	recordConfigLoaded(handle, loadFailed)
+	return factory, nil
 }
 
+// sharedWAFFailure returns the waf_config_load_failed reason for an error of
+// waf.GetOrCreateSharedWAFFromConfig.
+func sharedWAFFailure(err error) configLoadFailure {
+	if errors.Is(err, waf.ErrUnsupportedCRSVersion) {
+		return configLoadFailureCRSVersion
+	}
+	return configLoadFailureDirectives
+}
+
+// CreatePerRoute gets no filter config handle, so a refused per-route configuration is not counted in
+// waf_config_load_failed: Envoy counts it in dynamic_modules.per_route_config_error.
 func (f *wafPluginConfigFactory) CreatePerRoute(unparsedConfig []byte) (any, error) {
 	// Per-route configurations do not override the metrics and metadata settings, but an invalid metrics
 	// or metadata object is rejected here too, as parseConfig does for the whole configuration.
