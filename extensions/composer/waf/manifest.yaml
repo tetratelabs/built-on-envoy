@@ -60,6 +60,13 @@ longDescription: |
 
   ## Coraza logs
 
+  The WAF's own logger (rule matches, Coraza's debug log, configuration messages) writes through Envoy's application
+  log, on Envoy's `dynamic_modules` logger, at the matching level, once the first filter configuration has loaded;
+  before that, it writes to stderr. Each line then carries Envoy's prefix, which has the time and the level, so the
+  entries leave out their own `ts` and `level` keys. Envoy also filters the entries by level: rule matches without a
+  severity, such as CRS's `949110`, and Coraza's debug log are logged at info, so under `-l warn` they appear only with
+  `--component-log-level dynamic_modules:info`.
+
   `@coraza.conf` sets `SecDebugLogLevel 3` and no `SecDebugLog`. Coraza's debug log then goes through the WAF's own
   logger, next to the rule matches, and `SecDebugLogLevel` alone changes how much of it there is. To send it to a file
   instead, add a directive after the include, e.g. `SecDebugLog /opt/coraza/var/log/debug.log`.
@@ -67,7 +74,45 @@ longDescription: |
   Do not point `SecAuditLog` at `/dev/stdout` or `/dev/stderr`, or `SecDebugLog` at `/dev/stdout`, when Envoy logs to
   the same stream: Coraza writes to it directly, not through Envoy, and when the stream is a pipe, as container output
   usually is, Coraza's records and Envoy's log lines can split each other. `SecDebugLog /dev/stderr` is the same as no
-  `SecDebugLog`: it goes through the WAF's logger.
+  `SecDebugLog`: it goes through the WAF's logger. To get audit records on Envoy's stream, use `SecAuditLogType envoy`.
+
+  ### Audit records in Envoy's log
+
+  `SecAuditLogType envoy` sends Coraza's audit records to Envoy's application log (not the access log), so that Envoy
+  stays the only writer on its log stream:
+
+  ```json
+  {
+    "directives": [
+      "Include @coraza.conf",
+      "SecAuditEngine RelevantOnly",
+      "SecAuditLogType envoy",
+      "SecAuditLogParts AHKZ",
+      "Include @crs-setup.conf",
+      "Include @owasp_crs/*.conf"
+    ]
+  }
+  ```
+
+  - It needs a JSON `SecAuditLogFormat`: `JSON` (as `@coraza.conf` sets), `JsonLegacy` or `OCSF`. Any other format
+    fails to load.
+  - Each record is one line at info level: `waf-audit ` followed by the JSON record. Envoy drops the records, without
+    an error, when info is not enabled for `dynamic_modules`: under `-l warn`, add
+    `--component-log-level dynamic_modules:info`. Loading such a configuration logs a warning saying so.
+  - A record is logged as ids only when its parts include request or response headers or bodies (`B`, `C`, `D`, `E`,
+    `F`, `G`, `I` or `J`), or when it is longer than 15 KiB. The line is then
+    `waf-audit {"transaction_id":"…","unix_timestamp":…,"rule_ids":[…],"bytes":…,"cut":"parts"}`, where `bytes` is the
+    length of the record and `cut` is `parts` or `size`. Coraza lists the matched rules only with part `K`.
+  - `@coraza.conf` sets `SecAuditLogParts ABIJDEFHZ`, which has header and body parts and no `K`. With it, every
+    record is ids only and `rule_ids` is empty. Set `SecAuditLogParts AHKZ`, as above, for whole records that name the
+    matched rules.
+  - Whole records are not free of request data, and they reach everyone who can read Envoy's log. They carry the
+    request URI with its query string, and the matched data of each rule (its `logdata`, such as the value of a
+    matched header or argument), in the message and in its data.
+  - Full records, with headers and bodies, belong in a file or a remote writer (`SecAuditLogType Serial` with a file,
+    `https` or `syslog`).
+  - A newline in a log message breaks the Envoy line unless Envoy runs with `--log-format-escaped`. The records are
+    single-line JSON.
 
   ## CRS version
 
