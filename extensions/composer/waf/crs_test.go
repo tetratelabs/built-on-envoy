@@ -172,8 +172,10 @@ func Test_MandatoryRuleIDCheck(t *testing.T) {
 			} else {
 				configHandle.EXPECT().IncrementCounterValue(shared.MetricID(1), uint64(0), gomock.Any()).Return(shared.MetricsSuccess).Times(3)
 			}
+			configHandle.EXPECT().Log(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 
 			_, err = (&wafPluginConfigFactory{}).Create(configHandle, configBytes)
+			stderrLogOnCleanup(t)
 			if tc.wantErr {
 				require.ErrorContains(t, err, "rule id is missing")
 			} else {

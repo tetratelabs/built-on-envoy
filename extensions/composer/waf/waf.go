@@ -78,6 +78,10 @@ type wafPluginConfigFactory struct {
 }
 
 func (f *wafPluginConfigFactory) Create(handle shared.HttpFilterConfigHandle, unparsedConfig []byte) (shared.HttpFilterFactory, error) {
+	// Log through Envoy from here on, so Envoy is the only writer on its log stream. The WAF built below logs through
+	// it already.
+	logger.UseEnvoyLog(handle)
+
 	var cfg config
 	var wafConfig *waf.SharedWAF
 	// Defined first, so that a refusal at any step below is counted.
