@@ -4,7 +4,7 @@
 # the root of the repo.
 
 name: ip-restriction
-version: 0.3.1
+version: 0.3.2
 minEnvoyVersion: 1.39.0
 categories:
   - Security
