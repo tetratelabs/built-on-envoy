@@ -78,3 +78,18 @@ updates:
       tools-dependencies:
         patterns:
           - "*"
+
+  # The Rust extensions share the workspace lockfile at the repository root.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      rust-dependencies:
+        patterns:
+          - "*"
+    ignore:
+      # Git dependencies pinned by revision. Each extension pins the Envoy SDK revision that matches
+      # the Envoy versions it supports, so these are updated manually.
+      - dependency-name: "envoy-proxy-dynamic-modules-rust-sdk"
+      - dependency-name: "switchyard-*"
