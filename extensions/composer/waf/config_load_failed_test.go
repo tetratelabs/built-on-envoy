@@ -68,11 +68,12 @@ func Test_ConfigLoadFailedReasons(t *testing.T) {
 		{"invalid metrics", `{"directives": ["SecRuleEngine On"], "metrics": {"authority_lable": false}}`, "config"},
 		{"invalid metadata", `{"directives": ["SecRuleEngine On"], "metadata": true}`, "config"},
 		{"unsupported crs_version", `{"directives": ["SecRuleEngine On"], "crs_version": "v0"}`, "crs_version"},
-		{"rule without id", `{"directives": ["SecRule ARGS \"@rx x\" \"phase:2,deny\""]}`, "directives"},
+		// Coraza refuses an unknown directive under any build tags.
+		{"unknown directive", `{"directives": ["SecNoSuchDirective On"]}`, "directives"},
 		{"missing include", `{"directives": ["Include /nope.conf"]}`, "directives"},
 		// A valid crs_version does not make a refusal by Coraza a crs_version one.
-		{"rule without id, crs_version lts", `{"directives": ["SecRule ARGS \"@rx x\" \"phase:2,deny\""], "crs_version": "lts"}`, "directives"},
-		{"rule without id, crs_version latest", `{"directives": ["SecRule ARGS \"@rx x\" \"phase:2,deny\""], "crs_version": "latest"}`, "directives"},
+		{"unknown directive, crs_version lts", `{"directives": ["SecNoSuchDirective On"], "crs_version": "lts"}`, "directives"},
+		{"unknown directive, crs_version latest", `{"directives": ["SecNoSuchDirective On"], "crs_version": "latest"}`, "directives"},
 		{"missing CRS include, crs_version latest", `{"directives": ["Include @owasp_crs/nope.conf"], "crs_version": "latest"}`, "directives"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
