@@ -24,10 +24,11 @@ import (
 // for the given SecRuleEngine value:
 //   - 100010 matches every transaction, with nolog (like the CRS initialization rules): never counted.
 //   - 100020 (phase 1) logs a match without any disruptive action.
-//   - 100030 (phase 1) matches without the log action: phase 1 has no SecDefaultAction here, so it is not counted.
+//   - 100030 (phase 1) matches without a log action of its own: since Coraza v3.8.2 a phase without a
+//     SecDefaultAction defaults to log,auditlog,pass, so it is counted.
 //   - 100021 (phase 2) logs a match and passes (like a CRS signature raising the anomaly score).
 //   - 100001 (phase 1) denies.
-//   - 100006 (phase 1) denies without the log action: named by block_rule and counted in waf_tx_blocked, not here.
+//   - 100006 (phase 1) denies with nolog: named by block_rule and counted in waf_tx_blocked, not here.
 //   - 100050 (phase 5) logs a match in the logging phase: counted only if the matches are read after ProcessLogging.
 func ruleMatchedDirectives(engine string) []string {
 	return []string{
@@ -37,7 +38,7 @@ func ruleMatchedDirectives(engine string) []string {
 		`SecRule REQUEST_HEADERS:X-Implicit "@streq quiet" "id:100030,phase:1,pass"`,
 		`SecRule REQUEST_HEADERS:X-Score "@streq score-me" "id:100021,phase:2,pass,log,msg:'scored'"`,
 		`SecRule REQUEST_HEADERS:X-Block-Test "@streq block-me" "id:100001,phase:1,deny,status:403,log,msg:'blocked'"`,
-		`SecRule REQUEST_HEADERS:X-Block-Quiet "@streq block-quiet" "id:100006,phase:1,deny,status:403"`,
+		`SecRule REQUEST_HEADERS:X-Block-Quiet "@streq block-quiet" "id:100006,phase:1,deny,status:403,nolog"`,
 		`SecRule REQUEST_HEADERS:X-Log-Phase "@streq log-me" "id:100050,phase:5,pass,log,msg:'logged late'"`,
 	}
 }
@@ -108,16 +109,17 @@ func Test_RuleMatched(t *testing.T) {
 		require.Equal(t, shared.HeadersStatusContinue, status)
 	})
 
-	t.Run("a match without the log action is not counted", func(t *testing.T) {
+	t.Run("a match without a log action of its own is counted by default", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		factory := newMetricsTestFactory(t, newRuleMatchedConfigHandle(ctrl), enabled("On", nil))
-		h := newMetricsTestPluginHandle(ctrl) // no waf_rule_matched increment expected
+		h := newMetricsTestPluginHandle(ctrl)
+		expectRuleMatched(h, phase1, "100030")
 
 		status := driveRequest(t, factory, h, map[string][]string{"x-implicit": {"quiet"}})
 		require.Equal(t, shared.HeadersStatusContinue, status)
 	})
 
-	t.Run("a blocking rule without the log action is not counted", func(t *testing.T) {
+	t.Run("a blocking nolog rule is not counted", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		factory := newMetricsTestFactory(t, newRuleMatchedConfigHandle(ctrl), enabled("On", nil))
 		h := newMetricsTestPluginHandle(ctrl) // no waf_rule_matched increment expected

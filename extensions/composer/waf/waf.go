@@ -280,7 +280,8 @@ func (p *wafPlugin) OnRequestHeaders(headers shared.HeaderMap, endOfStream bool)
 		// for CRS rule 920100.
 		uri = "//" + host
 	case !p.requestURIPathOnly:
-		// Legacy fallback: REQUEST_URI is the absolute URL.
+		// Legacy fallback: the request target is the absolute URL, which REQUEST_URI_RAW and REQUEST_LINE hold.
+		// Coraza strips the scheme and host from REQUEST_URI.
 		// This is currently the default behavior, and it will be flipped to path-only in a future release.
 		scheme := headers.GetOne(":scheme").ToString()
 		if scheme == "" {
