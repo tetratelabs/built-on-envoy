@@ -45,7 +45,8 @@ type config struct {
 	// engine is what the WAF engine is built from.
 	engine waf.Config
 	mode   wafMode
-	// requestURIPathOnly sets REQUEST_URI to the path and query instead of the absolute URL.
+	// requestURIPathOnly passes Coraza the path and query as the request target instead of the absolute URL.
+	// It sets REQUEST_URI_RAW and REQUEST_LINE: Coraza sets REQUEST_URI to the path and query either way.
 	requestURIPathOnly bool
 	// metrics are the metrics settings. Metrics are defined once per filter configuration, so only
 	// the filter configuration's are used: per-route configurations do not override them.

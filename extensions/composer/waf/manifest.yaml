@@ -191,11 +191,15 @@ longDescription: |
 
   ## Request URI
 
-  The optional `request_uri_path_only` setting controls the value of `REQUEST_URI` (and `REQUEST_LINE`).
+  `REQUEST_URI` is always the path and query, e.g. `/api?x=1`, as in other Coraza and ModSecurity integrations, so
+  path-based rules such as `SecRule REQUEST_URI "@beginsWith /api/"` work in both modes. Use `REQUEST_HEADERS:Host`
+  for the host.
+
+  The optional `request_uri_path_only` setting controls the request target passed to Coraza, which is what
+  `REQUEST_URI_RAW` and `REQUEST_LINE` hold.
 
   - `false` (default): the absolute URL, e.g. `https://example.com/api?x=1`.
-  - `true`: the path and query, e.g. `/api?x=1`, as in other Coraza and ModSecurity integrations. Path-based
-    rules such as `SecRule REQUEST_URI "@beginsWith /api/"` require it.
+  - `true`: the path and query, e.g. `/api?x=1`.
 
   A CONNECT request has no path: in both modes its `REQUEST_URI` is `//` followed by the target, e.g.
   `//example.com:443`, as in Coraza's Go middleware. Like an upgraded (WebSocket) stream, a CONNECT tunnel is
@@ -203,7 +207,7 @@ longDescription: |
   through uninspected.
 
   Note: the default will change to `true` in a future release. We recommend enabling it now and updating
-  any rules that match the scheme or host in `REQUEST_URI` (use `REQUEST_HEADERS:Host` for the host).
+  any rules that match the scheme or host in `REQUEST_URI_RAW` or `REQUEST_LINE`.
 
   ## Metadata
 
@@ -219,15 +223,14 @@ longDescription: |
 
   | Namespace | Key | Description |
   |-----------|-----|-------------|
-  | `io.builtonenvoy.waf` | `matched_rules` | IDs of the rules the transaction matched, comma-separated in the order they matched, each once, e.g. `920350,941100,949110`. Rules without the `log` action (set on the rule or by `SecDefaultAction`), such as those with `nolog`, are left out, as they are from the WAF's per-match log. Not set when no rule is left. |
+  | `io.builtonenvoy.waf` | `matched_rules` | IDs of the rules the transaction matched, comma-separated in the order they matched, each once, e.g. `920350,941100,949110`. Rules that do not log, because of `nolog` on the rule or in the `SecDefaultAction` of their phase, are left out, as they are from the WAF's per-match log. A phase without a `SecDefaultAction` logs by default. Not set when no rule is left. |
 
   With OWASP CRS in anomaly scoring mode, `block_rule` is the anomaly blocking rule (e.g. `949110`) for every attack;
   `matched_rules` names the signatures behind it, and the ones that matched without reaching the threshold. Printed by
   the access log (`%DYNAMIC_METADATA(io.builtonenvoy.waf:matched_rules)%`), it gives one record per request.
-  `980170`, the CRS phase-5 anomaly-score report, is included only when `SecDefaultAction` carries `log` (it does in
-  `@crs-setup.conf` and `@crs-setup.conf.example`, and not in `@crs-setup.conf.example-nodefaultact`) and
-  `tx.reporting_level` allows it. A blocking rule without the `log` action is still named by `block_rule` and counted
-  in `waf_tx_blocked`, but it is not listed here.
+  `980170`, the CRS phase-5 anomaly-score report, is included when `tx.reporting_level` allows it, unless a phase-5
+  `SecDefaultAction` sets `nolog`. A blocking rule with `nolog` is still named by `block_rule` and counted in
+  `waf_tx_blocked`, but it is not listed here.
 
   ```json
   {
@@ -284,12 +287,11 @@ longDescription: |
   `metrics.rule_matches` to `true` (default `false`) adds the `waf_rule_matched` counter, which tells the attacks
   apart: when a transaction ends, it is incremented once for every rule the transaction matched, whether or not
   that rule blocked it, e.g. the `941xxx` XSS signatures and `949110` for a blocked XSS attempt, or a signature
-  that matched without reaching the anomaly threshold. Rules without the `log` action (set on the rule or by
-  `SecDefaultAction`), such as the CRS initialization rules with `nolog`, are not counted, as for `matched_rules`.
-  `980170`, the CRS phase-5 anomaly-score report, is counted only when `SecDefaultAction` carries `log` (it does in
-  `@crs-setup.conf` and `@crs-setup.conf.example`, and not in `@crs-setup.conf.example-nodefaultact`) and
-  `tx.reporting_level` allows it. A blocking rule without the `log` action is still named by `block_rule` and counted
-  in `waf_tx_blocked`, but it is not counted here.
+  that matched without reaching the anomaly threshold. Rules that do not log (`nolog` on the rule or in the
+  `SecDefaultAction` of their phase), such as the CRS initialization rules, are not counted, as for `matched_rules`.
+  `980170`, the CRS phase-5 anomaly-score report, is counted when `tx.reporting_level` allows it, unless a phase-5
+  `SecDefaultAction` sets `nolog`. A blocking rule with `nolog` is still named by `block_rule` and counted in
+  `waf_tx_blocked`, but it is not counted here.
   Unlike `waf_tx_blocked`, its `authority` tag is set only when `metrics.authority_label` is `route_name` or
   `virtual_host_name`. With `authority` (the default) or `none`, the counter has no `authority` tag: a client-chosen
   value times every matched rule id is unbounded, which `waf_tx_blocked` does not multiply in the same way, so the

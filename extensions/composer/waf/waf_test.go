@@ -2793,7 +2793,10 @@ func Test_RequestURI(t *testing.T) {
 		name     string
 		pathOnly *bool
 		headers  map[string][]string
-		want     string
+		// want is REQUEST_URI: since Coraza v3.8.2 the path and query in both modes.
+		want string
+		// wantRaw is REQUEST_URI_RAW, the target as passed to Coraza.
+		wantRaw string
 	}{
 		{
 			name: "default: absolute URL",
@@ -2803,7 +2806,8 @@ func Test_RequestURI(t *testing.T) {
 				":path":      {"/api/v1/push?x=1"},
 				":scheme":    {"https"},
 			},
-			want: "https://example.com:8080/api/v1/push?x=1",
+			want:    "/api/v1/push?x=1",
+			wantRaw: "https://example.com:8080/api/v1/push?x=1",
 		},
 		{
 			name:     "path only disabled: absolute URL",
@@ -2813,7 +2817,8 @@ func Test_RequestURI(t *testing.T) {
 				":method":    {"POST"},
 				":path":      {"/api/v1/push?x=1"},
 			},
-			want: "http://example.com:8080/api/v1/push?x=1",
+			want:    "/api/v1/push?x=1",
+			wantRaw: "http://example.com:8080/api/v1/push?x=1",
 		},
 		{
 			name:     "path only: path and query",
@@ -2824,7 +2829,8 @@ func Test_RequestURI(t *testing.T) {
 				":path":      {"/api/v1/push?x=1"},
 				":scheme":    {"https"},
 			},
-			want: "/api/v1/push?x=1",
+			want:    "/api/v1/push?x=1",
+			wantRaw: "/api/v1/push?x=1",
 		},
 		{
 			name: "default: CONNECT without path",
@@ -2832,7 +2838,8 @@ func Test_RequestURI(t *testing.T) {
 				":authority": {"10.0.0.1:443"},
 				":method":    {"CONNECT"},
 			},
-			want: "//10.0.0.1:443",
+			want:    "//10.0.0.1:443",
+			wantRaw: "//10.0.0.1:443",
 		},
 		{
 			name: "default: CONNECT to an IPv6 target",
@@ -2840,7 +2847,8 @@ func Test_RequestURI(t *testing.T) {
 				":authority": {"[2001:db8::1]:443"},
 				":method":    {"CONNECT"},
 			},
-			want: "//[2001:db8::1]:443",
+			want:    "//[2001:db8::1]:443",
+			wantRaw: "//[2001:db8::1]:443",
 		},
 		{
 			// Envoy strips the port with strip_any_host_port (or strip_matching_host_port).
@@ -2849,7 +2857,8 @@ func Test_RequestURI(t *testing.T) {
 				":authority": {"www.example.com"},
 				":method":    {"CONNECT"},
 			},
-			want: "//www.example.com",
+			want:    "//www.example.com",
+			wantRaw: "//www.example.com",
 		},
 		{
 			name:     "path only: CONNECT without path",
@@ -2858,7 +2867,8 @@ func Test_RequestURI(t *testing.T) {
 				":authority": {"10.0.0.1:443"},
 				":method":    {"CONNECT"},
 			},
-			want: "//10.0.0.1:443",
+			want:    "//10.0.0.1:443",
+			wantRaw: "//10.0.0.1:443",
 		},
 	}
 	for _, tt := range tests {
@@ -2874,10 +2884,11 @@ func Test_RequestURI(t *testing.T) {
 			h.EXPECT().GetAttributeString(shared.AttributeIDSourceAddress).Return(
 				pkg.UnsafeBufferFromString("10.0.0.1:12345"), true)
 
-			// Any other REQUEST_URI value, or a URI that fails to parse, is denied.
+			// Any other REQUEST_URI or REQUEST_URI_RAW value, or a URI that fails to parse, is denied.
 			directives := []string{
 				"SecRuleEngine On",
 				`SecRule REQUEST_URI "!@streq ` + tt.want + `" "id:100501,phase:1,deny"`,
+				`SecRule REQUEST_URI_RAW "!@streq ` + tt.wantRaw + `" "id:100503,phase:1,deny"`,
 				`SecRule URI_PARSE_ERROR "@eq 1" "id:100502,phase:1,deny"`,
 			}
 			config := map[string]any{"directives": directives, "mode": "FULL"}
