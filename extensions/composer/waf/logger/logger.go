@@ -31,8 +31,9 @@ const (
 )
 
 var (
-	mainLogger *Logger
-	once       sync.Once
+	mainLogger  *Logger
+	envoyLogger *Logger
+	once        sync.Once
 )
 
 // EnvoyLogger is what the logger needs from an SDK handle: its Log method.
@@ -42,13 +43,15 @@ type EnvoyLogger interface {
 
 type envoySink struct{ EnvoyLogger }
 
-// envoyLog is the handle entries are logged through, or nil to log them to stderr.
+// envoyLog is the handle that LogLine and the logger of GetEnvoyLogger log through. While it is nil, both write to
+// stderr.
 var envoyLog atomic.Pointer[envoySink]
 
-// UseEnvoyLog makes the logger write its entries to Envoy's application log through h from now on, and a nil h
-// makes it write them to stderr again. Any handle will do and it may be kept after its filter config is gone: at the
-// SDK version this module is built with, the Log method of every handle calls the same module-wide host log function
-// and reads no state from the handle.
+// UseEnvoyLog installs h as the handle that LogLine and the logger of GetEnvoyLogger log through. It decides nothing
+// about where a filter config's lines go: each filter config gets the logger its log_to_envoy asks for. Any handle
+// will do and it may be kept after its filter config is gone: at the SDK version this module is built with, the Log
+// method of every handle calls the same module-wide host log function and reads no state from the handle. A nil h
+// puts both back on stderr; only tests pass nil.
 func UseEnvoyLog(h EnvoyLogger) {
 	if h == nil {
 		envoyLog.Store(nil)
@@ -71,16 +74,27 @@ func initLogger() {
 
 	var err error
 	cfg := newConfig(isDebugMode)
-	mainLogger, err = build(&cfg)
+	if mainLogger, err = cfg.Build(); err == nil {
+		envoyLogger, err = build(&cfg)
+	}
 	if err != nil {
 		panic(fmt.Sprintf("failed to create mainLogger: %v", err))
 	}
 }
 
-// GetLogger returns the main logger (for backward compatibility)
+// GetLogger returns the main logger (for backward compatibility). It writes to stderr: it is the logger of the filter
+// configs without log_to_envoy.
 func GetLogger() *Logger {
 	once.Do(initLogger)
 	return mainLogger
+}
+
+// GetEnvoyLogger returns the logger of the filter configs with log_to_envoy: it logs each entry with one Envoy log call
+// through the handle UseEnvoyLog installed, and writes to stderr as GetLogger's does while there is none. It has the
+// same level and mode as GetLogger's.
+func GetEnvoyLogger() *Logger {
+	once.Do(initLogger)
+	return envoyLogger
 }
 
 // newConfig returns the zap config for the mode. Stack traces are disabled in both modes: the entries

@@ -14,14 +14,17 @@ The WAF resolves rule files from five layered filesystems (first match wins):
 
 ## Logs
 
-- `logger/` sends each zap entry to Envoy's application log with one module log call, through the handle that the
-  filter config's `Create` installs with `logger.UseEnvoyLog`; before the first `Create`, entries go to stderr. The
-  entry is always an argument of the call, never its format string: the SDK formats the message with `fmt.Sprintf`.
-  Tests that call `Create` put the logger back on stderr in a cleanup, so that no later test logs through the mock
-  of a finished one.
+- `logger/` has two loggers with the same level and mode: `GetLogger()` writes to stderr, and `GetEnvoyLogger()`
+  sends each zap entry to Envoy's application log with one module log call, through the handle that every filter
+  config's `Create` installs with `logger.UseEnvoyLog` (to stderr before the first `Create`). `Create` hands the WAF
+  it builds, and its streams, the logger its config's `log_to_envoy` asks for. The WAF binds its rule-match and
+  debug-log callbacks to that logger, so `log_to_envoy` is part of the shared-WAF cache key. The entry is always an
+  argument of the call, never its format string: the SDK formats the message with `fmt.Sprintf`. Tests that call
+  `Create` remove the handle in a cleanup, so that no later test logs through the mock of a finished one.
 - `coraza/auditlog_envoy.go` registers the `envoy` audit log writer (`SecAuditLogType envoy`) in Coraza's writer
-  registry from an `init()`.
-- The user-facing behaviour of both is described under "Coraza logs" in the [manifest](./manifest.yaml). That text
+  registry from an `init()`. It logs with `logger.LogLine`, so it does not need `log_to_envoy`.
+- The user-facing behaviour of both is described under "Coraza logs" and "Log to Envoy" in the
+  [manifest](./manifest.yaml). That text
   says what `@coraza.conf`'s `SecAuditLogParts` gives with the `envoy` writer, and `TestEnvoyWriter_Coraza` checks
   it: update both when the parts change.
 

@@ -296,10 +296,10 @@ func TestEnvoyWriter_Coraza(t *testing.T) {
 		f := installFakeEnvoyLog(t)
 		waf, err := newWAFWithEnvoyWriter(t, "SecAuditLogFormat JSON", "SecAuditLogParts AHKZ")
 		require.NoError(t, err)
+		// The load warning goes to stderr, whatever log_to_envoy says: Init cannot reach the WAF's logger.
+		// Test_LogToEnvoyBuildMessages in package waf checks its text there.
 		f.mu.Lock()
-		require.Len(t, f.messages, 1)
-		require.Equal(t, shared.LogLevelWarn, f.levels[0])
-		require.Contains(t, f.messages[0], "--component-log-level dynamic_modules:info")
+		require.Empty(t, f.messages)
 		f.mu.Unlock()
 
 		request(t, waf)

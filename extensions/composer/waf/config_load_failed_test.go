@@ -67,6 +67,7 @@ func Test_ConfigLoadFailedReasons(t *testing.T) {
 		{"invalid mode", `{"directives": ["SecRuleEngine On"], "mode": "BOGUS"}`, "config"},
 		{"invalid metrics", `{"directives": ["SecRuleEngine On"], "metrics": {"authority_lable": false}}`, "config"},
 		{"invalid metadata", `{"directives": ["SecRuleEngine On"], "metadata": true}`, "config"},
+		{"invalid log_to_envoy", `{"directives": ["SecRuleEngine On"], "log_to_envoy": "true"}`, "config"},
 		{"unsupported crs_version", `{"directives": ["SecRuleEngine On"], "crs_version": "v0"}`, "crs_version"},
 		// Coraza refuses an unknown directive under any build tags.
 		{"unknown directive", `{"directives": ["SecNoSuchDirective On"]}`, "directives"},

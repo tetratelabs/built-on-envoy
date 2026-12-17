@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
@@ -207,6 +209,20 @@ func TestLogger_EnvoyLineHasNoTime(t *testing.T) {
 	require.Contains(t, entry, "caller")
 }
 
+func TestLogger_WithLeavesParentAlone(t *testing.T) {
+	f := installFake(t)
+	l, _ := newTestLogger(t, false)
+	l.With(zap.String("child", "a")).Warn("child line")
+	l.Warn("parent line")
+
+	calls := f.get()
+	require.Len(t, calls, 2)
+	var parent map[string]any
+	require.NoError(t, json.Unmarshal([]byte(calls[1].message), &parent))
+	require.Equal(t, "parent line", parent["msg"])
+	require.NotContains(t, parent, "child")
+}
+
 func TestLogger_ProductionSamplingKept(t *testing.T) {
 	f := installFake(t)
 	l, _ := newTestLogger(t, false)
@@ -216,4 +232,55 @@ func TestLogger_ProductionSamplingKept(t *testing.T) {
 	}
 	require.Less(t, len(f.get()), 300)
 	require.GreaterOrEqual(t, len(f.get()), 100)
+}
+
+func TestGetEnvoyLogger(t *testing.T) {
+	t.Cleanup(func() { once = sync.Once{} }) // the next GetLogger builds both again
+	for _, debug := range []bool{false, true} {
+		t.Run(fmt.Sprintf("debug=%v", debug), func(t *testing.T) {
+			once = sync.Once{}
+			if debug {
+				t.Setenv("LOG_MODE", "development")
+			}
+			l, e := GetLogger(), GetEnvoyLogger()
+			require.Same(t, e, GetEnvoyLogger())
+			require.NotSame(t, l, e)
+			// The same level and mode.
+			require.Equal(t, debug, l.Core().Enabled(zapcore.DebugLevel))
+			require.Equal(t, debug, e.Core().Enabled(zapcore.DebugLevel))
+
+			// With a handle installed, only the Envoy logger logs through it.
+			f := installFake(t)
+			l.Warn("stderr logger " + t.Name())
+			e.Warn("envoy logger " + t.Name())
+			calls := f.get()
+			require.Len(t, calls, 1)
+			require.Contains(t, calls[0].message, "envoy logger "+t.Name())
+		})
+	}
+}
+
+// The Envoy logger without a handle writes to stderr what GetLogger's would: the same lines as a logger built from
+// the same config by zap alone, as GetLogger's is.
+func TestLogger_StderrAsBefore(t *testing.T) {
+	logAll := func(l *Logger) {
+		l.Info("info entry", zap.String("k", "v"))
+		l.With(zap.Int("n", 1)).Warn("warn entry")
+		l.Error("error entry %27")
+		_ = l.Sync()
+	}
+	ts := regexp.MustCompile(`"ts":[0-9.e+]+`)
+	cfg := newConfig(false)
+	before := filepath.Join(t.TempDir(), "before")
+	cfg.OutputPaths = []string{before}
+	zl, err := cfg.Build()
+	require.NoError(t, err)
+	logAll(zl)
+
+	l, out := newTestLogger(t, false)
+	logAll(l)
+
+	want := ts.ReplaceAllString(readFile(t, before), `"ts":0`)
+	require.Equal(t, 3, strings.Count(want, "\n"))
+	require.Equal(t, want, ts.ReplaceAllString(readFile(t, out), `"ts":0`))
 }

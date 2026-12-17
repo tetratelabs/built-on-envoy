@@ -19,7 +19,7 @@ import (
 )
 
 // SharedWAF is a WAF shared by all filter configs, across config updates, built from the same
-// directives and unchanged included/data files.
+// directives, the same log_to_envoy and unchanged included/data files.
 //
 // Filter configs and streams must hold the *SharedWAF, not the embedded coraza.WAF: the WAF is
 // closed once the SharedWAF is unreachable.
@@ -37,8 +37,18 @@ func newSharedWAFCache() *sharedWAFCache {
 	return &sharedWAFCache{entries: map[[sha256.Size]byte]weak.Pointer[SharedWAF]{}}
 }
 
-func (c *sharedWAFCache) getOrCreate(directives string, l *zap.Logger, root fs.FS) (*SharedWAF, error) {
-	key := sha256.Sum256([]byte(directives))
+// cacheKey is the cache key of the WAF built from directives for a filter config with this log_to_envoy. The setting
+// is one byte in front of the directives, so that two different pairs never hash the same bytes.
+func cacheKey(directives string, logToEnvoy bool) [sha256.Size]byte {
+	setting := byte('0')
+	if logToEnvoy {
+		setting = '1'
+	}
+	return sha256.Sum256(append([]byte{setting}, directives...))
+}
+
+func (c *sharedWAFCache) getOrCreate(directives string, logToEnvoy bool, l *zap.Logger, root fs.FS) (*SharedWAF, error) {
+	key := cacheKey(directives, logToEnvoy)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()

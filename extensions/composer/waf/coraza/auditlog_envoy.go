@@ -70,6 +70,8 @@ func (w *envoyAuditWriter) Init(c plugintypes.AuditLogConfig) error {
 		return errors.New("SecAuditLogType envoy needs a JSON SecAuditLogFormat (JSON, JsonLegacy or OCSF)")
 	}
 	w.formatter = c.Formatter
+	// Coraza gives Init no way to reach the logger the WAF is built with, so this warning goes to stderr whatever
+	// log_to_envoy says.
 	logger.GetLogger().Warn("SecAuditLogType envoy logs audit records at info level on Envoy's dynamic_modules " +
 		"logger; Envoy drops them unless that level is enabled, e.g. with --component-log-level dynamic_modules:info")
 	return nil
