@@ -50,8 +50,10 @@ var envoyLog atomic.Pointer[envoySink]
 // UseEnvoyLog installs h as the handle that LogLine and the logger of GetEnvoyLogger log through. It decides nothing
 // about where a filter config's lines go: each filter config gets the logger its log_to_envoy asks for. Any handle
 // will do and it may be kept after its filter config is gone: at the SDK version this module is built with, the Log
-// method of every handle calls the same module-wide host log function and reads no state from the handle. A nil h
-// puts both back on stderr; only tests pass nil.
+// method of every handle calls the same module-wide host log function and reads no state from the handle. The handle
+// is kept at package level because the SDK exports no log call without one and Coraza gives an audit log writer no
+// handle. If the SDK adds a log call that needs no handle, this function and envoyLog can go.
+// A nil h puts both back on stderr; only tests pass nil.
 func UseEnvoyLog(h EnvoyLogger) {
 	if h == nil {
 		envoyLog.Store(nil)
