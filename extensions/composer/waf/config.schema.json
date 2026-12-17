@@ -23,7 +23,7 @@
     },
     "request_uri_path_only": {
       "type": "boolean",
-      "description": "Set REQUEST_URI to the request path and query (e.g. \"/api?x=1\") instead of the absolute URL (e.g. \"https://example.com/api?x=1\"). Defaults to false. The default will change to true in a future release."
+      "description": "Pass Coraza the request path and query (e.g. \"/api?x=1\") instead of the absolute URL (e.g. \"https://example.com/api?x=1\") as the request target, which REQUEST_URI_RAW and REQUEST_LINE hold. REQUEST_URI is the path and query either way. Defaults to false. The default will change to true in a future release."
     },
     "metadata": {
       "type": "object",

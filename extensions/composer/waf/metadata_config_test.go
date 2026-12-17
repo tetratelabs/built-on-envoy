@@ -22,8 +22,8 @@ import (
 // metadataTestDirectives log a match on X-Seen (100002), match it again without logging (100004), then block on
 // "X-Block-Test: block-me" (100001), all in phase 1: the logged rules come before the blocking one so that they run.
 // X-Quiet matches only a nolog rule (100003), and X-Implicit only a rule with no log action of its own (100005):
-// phase 1 has no SecDefaultAction here, so that rule is not logged either. X-Block-Quiet denies (100006) with no
-// log action, so block_rule and waf_tx_blocked record it and matched_rules does not. X-Log-Phase (100050) matches
+// since Coraza v3.8.2 a phase without a SecDefaultAction defaults to log,auditlog,pass, so that rule is logged.
+// X-Block-Quiet denies (100006) with nolog, so block_rule and waf_tx_blocked record it and matched_rules does not. X-Log-Phase (100050) matches
 // in phase 5: it is included only when the IDs are read after ProcessLogging.
 var metadataTestDirectives = []string{
 	"SecRuleEngine On",
@@ -32,7 +32,7 @@ var metadataTestDirectives = []string{
 	`SecRule REQUEST_HEADERS:X-Quiet "@rx ." "id:100003,phase:1,pass,nolog"`,
 	`SecRule REQUEST_HEADERS:X-Implicit "@rx ." "id:100005,phase:1,pass"`,
 	`SecRule REQUEST_HEADERS:X-Block-Test "@streq block-me" "id:100001,phase:1,deny,status:403,log,msg:'blocked'"`,
-	`SecRule REQUEST_HEADERS:X-Block-Quiet "@streq block-quiet" "id:100006,phase:1,deny,status:403"`,
+	`SecRule REQUEST_HEADERS:X-Block-Quiet "@streq block-quiet" "id:100006,phase:1,deny,status:403,nolog"`,
 	`SecRule REQUEST_HEADERS:X-Log-Phase "@streq log-me" "id:100050,phase:5,pass,log,msg:'logged late'"`,
 }
 
@@ -186,12 +186,13 @@ func Test_MatchedRulesMetadata(t *testing.T) {
 			headers: map[string][]string{"x-quiet": {"a"}},
 		},
 		{
-			name:    "a match without the log action sets no key",
+			name:    "a match without a log action of its own is logged by default",
 			config:  enabled,
 			headers: map[string][]string{"x-implicit": {"a"}},
+			want:    "100005",
 		},
 		{
-			name:      "a blocking rule without the log action is not listed",
+			name:      "a blocking nolog rule is not listed",
 			config:    enabled,
 			headers:   map[string][]string{"x-block-quiet": {"block-quiet"}},
 			block:     true,

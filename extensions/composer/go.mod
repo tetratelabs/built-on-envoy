@@ -10,10 +10,10 @@ go 1.27.5
 require (
 	github.com/beevik/etree v1.8.1
 	github.com/cedar-policy/cedar-go v1.9.4
-	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.8.1
+	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.8.2
 	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.31.0
 	github.com/corazawaf/coraza-coreruleset/lts/v4 v4.25.2
-	github.com/corazawaf/coraza/v3 v3.8.1
+	github.com/corazawaf/coraza/v3 v3.8.2
 	github.com/crewjam/saml v0.6.3
 	github.com/docker/cli v29.10.2+incompatible
 	// The SDK is at the Envoy v1.39.0 release commit, so minEnvoyVersion in manifest.yaml must be at least 1.39.0.
@@ -36,7 +36,7 @@ require (
 require (
 	github.com/agnivade/levenshtein v1.2.2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/corazawaf/libinjection-go v0.3.3 // indirect
+	github.com/corazawaf/libinjection-go v0.3.7 // indirect
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 // indirect
 	github.com/docker/docker-credential-helpers v0.9.3 // indirect
 	github.com/go-json-experiment/json v1.27.2 // indirect
