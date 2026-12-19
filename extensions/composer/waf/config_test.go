@@ -31,6 +31,8 @@ func Test_ParseConfig(t *testing.T) {
 		// REQUEST_ONLY is the default when no mode is set.
 		require.Equal(t, modeRequestOnly, cfg.mode)
 		require.Equal(t, defaultRequestURIPathOnly, cfg.requestURIPathOnly)
+		require.Equal(t, defaultLogToEnvoy, cfg.logToEnvoy)
+		require.False(t, cfg.logToEnvoy)
 		require.Equal(t, metricsConfig{}, cfg.metrics)
 		require.Equal(t, metadataConfig{}, cfg.metadata)
 	})
@@ -74,6 +76,30 @@ func Test_ParseConfig(t *testing.T) {
 				require.Equal(t, tc.expected, cfg.requestURIPathOnly)
 			})
 		}
+	})
+
+	t.Run("log_to_envoy", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			value    any
+			expected bool
+		}{
+			{"unset", nil, defaultLogToEnvoy},
+			{"true", true, true},
+			{"false", false, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				m := map[string]any{"directives": []string{"Include @coraza.conf"}}
+				if tc.value != nil {
+					m["log_to_envoy"] = tc.value
+				}
+				cfg, err := parseConfig(marshal(t, m), logger.GetLogger())
+				require.NoError(t, err)
+				require.Equal(t, tc.expected, cfg.logToEnvoy)
+			})
+		}
+		_, err := parseConfig(marshal(t, map[string]any{"directives": []string{"Include @coraza.conf"}, "log_to_envoy": "yes"}), logger.GetLogger())
+		require.ErrorContains(t, err, "failed to unmarshal config")
 	})
 
 	t.Run("one pass reads every setting", func(t *testing.T) {

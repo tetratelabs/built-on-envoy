@@ -42,6 +42,7 @@ func Test_ConfigsShareWAF(t *testing.T) {
 
 	cf := &wafPluginConfigFactory{}
 	factory, err := cf.Create(newReloadTestConfigHandle(ctrl), reloadTestConfig(t, "FULL", "SecRuleEngine On", rule))
+	stderrLogOnCleanup(t)
 	require.NoError(t, err)
 	perRoute, err := cf.CreatePerRoute(reloadTestConfig(t, "REQUEST_ONLY", "SecRuleEngine On", rule))
 	require.NoError(t, err)
@@ -88,6 +89,7 @@ func Test_ConfigReloadsDoNotGrowHeap(t *testing.T) {
 	reload := func() shared.HttpFilter {
 		cf := &wafPluginConfigFactory{}
 		f, err := cf.Create(newReloadTestConfigHandle(ctrl), cfg)
+		stderrLogOnCleanup(t)
 		require.NoError(t, err)
 		perRoute, err := cf.CreatePerRoute(cfg)
 		require.NoError(t, err)

@@ -17,6 +17,7 @@ func TestConfigSchema(t *testing.T) {
 			"directives": ["SecRuleEngine On", "Include @recommended.conf"],
 			"mode": "FULL",
 			"request_uri_path_only": true,
+			"log_to_envoy": true,
 			"crs_version": "lts"
 		}`)
 	})
@@ -37,6 +38,12 @@ func TestConfigSchema(t *testing.T) {
 		internaltesting.AssertSchemaInvalid(t, "config.schema.json", `{
 			"directives": ["SecRuleEngine On"],
 			"mode": "INVALID"
+		}`)
+	})
+	t.Run("invalid log_to_envoy", func(t *testing.T) {
+		internaltesting.AssertSchemaInvalid(t, "config.schema.json", `{
+			"directives": ["SecRuleEngine On"],
+			"log_to_envoy": "true"
 		}`)
 	})
 	t.Run("metadata settings", func(t *testing.T) {

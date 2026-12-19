@@ -57,6 +57,7 @@ func newMetricsTestFactory(t *testing.T, configHandle *mocks.MockHttpFilterConfi
 	require.NoError(t, err)
 	expectConfigLoaded(configHandle)
 	factory, err := (&wafPluginConfigFactory{}).Create(configHandle, configBytes)
+	stderrLogOnCleanup(t)
 	require.NoError(t, err)
 	return factory
 }
@@ -190,6 +191,7 @@ func Test_InvalidMetricsConfigRejectsFilterConfig(t *testing.T) {
 		configBytes, err := json.Marshal(map[string]any{"directives": metricsTestDirectives, "metrics": metrics})
 		require.NoError(t, err)
 		_, err = (&wafPluginConfigFactory{}).Create(configHandle, configBytes)
+		stderrLogOnCleanup(t)
 		require.ErrorContains(t, err, "invalid metrics")
 	}
 }

@@ -67,6 +67,7 @@ func Test_ConfigLoadFailedReasons(t *testing.T) {
 		{"invalid mode", `{"directives": ["SecRuleEngine On"], "mode": "BOGUS"}`, "config"},
 		{"invalid metrics", `{"directives": ["SecRuleEngine On"], "metrics": {"authority_lable": false}}`, "config"},
 		{"invalid metadata", `{"directives": ["SecRuleEngine On"], "metadata": true}`, "config"},
+		{"invalid log_to_envoy", `{"directives": ["SecRuleEngine On"], "log_to_envoy": "true"}`, "config"},
 		{"unsupported crs_version", `{"directives": ["SecRuleEngine On"], "crs_version": "v0"}`, "crs_version"},
 		// Coraza refuses an unknown directive under any build tags.
 		{"unknown directive", `{"directives": ["SecNoSuchDirective On"]}`, "directives"},
@@ -83,6 +84,7 @@ func Test_ConfigLoadFailedReasons(t *testing.T) {
 			expectConfigLoadFailed(h, tc.reason)
 
 			factory, err := (&wafPluginConfigFactory{}).Create(h, []byte(tc.config))
+			stderrLogOnCleanup(t)
 			require.Nil(t, factory)
 			// The refusal returns the same error as before the counter.
 			require.EqualError(t, err, createError(t, []byte(tc.config)).Error())
@@ -105,6 +107,7 @@ func Test_ConfigLoadFailedAccepted(t *testing.T) {
 			expectConfigLoaded(h)
 
 			factory, err := (&wafPluginConfigFactory{}).Create(h, tc.config)
+			stderrLogOnCleanup(t)
 			require.NoError(t, err)
 			require.NotNil(t, factory)
 		})
@@ -120,5 +123,6 @@ func Test_ConfigLoadFailedNotDefined(t *testing.T) {
 
 	config := []byte(`{"directives": ["SecRuleEngine On"], "mode": "BOGUS"}`)
 	_, err := (&wafPluginConfigFactory{}).Create(h, config)
+	stderrLogOnCleanup(t)
 	require.EqualError(t, err, createError(t, config).Error())
 }
