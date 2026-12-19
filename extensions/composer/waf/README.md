@@ -16,10 +16,11 @@ The WAF resolves rule files from five layered filesystems (first match wins):
 
 - `logger/` has two loggers with the same level and mode: `GetLogger()` writes to stderr, and `GetEnvoyLogger()`
   sends each zap entry to Envoy's application log with one module log call, through the handle that every filter
-  config's `Create` installs with `logger.UseEnvoyLog` (to stderr before the first `Create`). `Create` hands the WAF
-  it builds, and its streams, the logger its config's `log_to_envoy` asks for. The WAF binds its rule-match and
-  debug-log callbacks to that logger, so `log_to_envoy` is part of the shared-WAF cache key. The entry is always an
-  argument of the call, never its format string: the SDK formats the message with `fmt.Sprintf`. Tests that call
+  config's `Create` installs with `logger.UseEnvoyLog` (to stderr before the first `Create`, so a per-route WAF that
+  Envoy builds before it logs its build messages there). `Create` and `CreatePerRoute` hand the WAF they build the
+  logger that its configuration's `log_to_envoy` asks for. The WAF binds its rule-match and debug-log callbacks to
+  that logger, so `log_to_envoy` is part of the shared-WAF cache key. The entry is always an argument of the call,
+  never its format string: the SDK formats the message with `fmt.Sprintf`. Tests that call
   `Create` remove the handle in a cleanup, so that no later test logs through the mock of a finished one.
 - `coraza/auditlog_envoy.go` registers the `envoy` audit log writer (`SecAuditLogType envoy`) in Coraza's writer
   registry from an `init()`. It logs with `logger.LogLine`, so it does not need `log_to_envoy`.

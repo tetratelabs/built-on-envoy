@@ -52,9 +52,6 @@ type config struct {
 	// requestURIPathOnly passes Coraza the path and query as the request target instead of the absolute URL.
 	// It sets REQUEST_URI_RAW and REQUEST_LINE: Coraza sets REQUEST_URI to the path and query either way.
 	requestURIPathOnly bool
-	// logToEnvoy sends the WAF's own log lines through Envoy's application log. Like the metrics
-	// settings, only the filter configuration's is used: per-route configurations do not override it.
-	logToEnvoy bool
 	// metrics are the metrics settings. Metrics are defined once per filter configuration, so only
 	// the filter configuration's are used: per-route configurations do not override them.
 	metrics metricsConfig
@@ -119,10 +116,11 @@ func parseConfig(configBytes []byte, l *zap.Logger) (config, error) {
 	}
 
 	return config{
-		engine:             waf.Config{Directives: strings.Join(y.Directives, "\n"), CRSVersion: y.CRSVersion},
+		engine: waf.Config{
+			Directives: strings.Join(y.Directives, "\n"), CRSVersion: y.CRSVersion, LogToEnvoy: logToEnvoy,
+		},
 		mode:               mode,
 		requestURIPathOnly: requestURIPathOnly,
-		logToEnvoy:         logToEnvoy,
 		metrics:            metrics,
 		metadata:           metadata,
 	}, nil

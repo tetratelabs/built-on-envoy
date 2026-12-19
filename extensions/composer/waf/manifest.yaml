@@ -61,12 +61,14 @@ longDescription: |
   ## Coraza logs
 
   The WAF's own logger (rule matches, Coraza's debug log, configuration messages) writes to stderr, one JSON object
-  per line in the default production `LOG_MODE`. A filter configuration with `log_to_envoy: true` (see Log to Envoy
-  below) has its rule matches and Coraza's debug log written through Envoy's application log instead, on Envoy's
-  `dynamic_modules` logger, at the matching level. Each of those lines carries Envoy's prefix, which has the time and
-  the level, so the entries leave out their own `ts` and `level` keys. Envoy also filters them by level: rule matches
-  without a severity, such as CRS's `949110`, and Coraza's debug log apart from its warnings and errors are logged at
-  info, so under `-l warn` they appear only with `--component-log-level dynamic_modules:info`.
+  per line in the default production `LOG_MODE`. A configuration with `log_to_envoy: true` (see Log to Envoy below)
+  has its rule matches, Coraza's debug log and its `using OWASP CRS <version>` line written through Envoy's
+  application log instead, on Envoy's `dynamic_modules` logger, at the matching level. Each of those lines carries
+  Envoy's prefix, which has the time and the level, so the entries leave out their own `ts` and `level` keys. Envoy
+  also filters them by level: rule matches without a severity, such as CRS's `949110`, the `using OWASP CRS` line,
+  and Coraza's debug log apart from its warnings and errors are logged at info, so under `-l warn` they appear only
+  with `--component-log-level dynamic_modules:info`. `boe run` has no `--component-log-level` and logs at `all:error`
+  by default: there, use `--log-level dynamic_modules:info`.
 
   `@coraza.conf` sets `SecDebugLogLevel 3` and no `SecDebugLog`. Coraza's debug log then goes through the WAF's own
   logger, next to the rule matches, and `SecDebugLogLevel` alone changes how much of it there is. To send it to a file
@@ -75,8 +77,8 @@ longDescription: |
   Do not point `SecAuditLog` at `/dev/stdout` or `/dev/stderr`, or `SecDebugLog` at `/dev/stdout`, when Envoy logs to
   the same stream: Coraza writes to it directly, not through Envoy, and when the stream is a pipe, as container output
   usually is, Coraza's records and Envoy's log lines can split each other. `SecDebugLog /dev/stderr` is the same as no
-  `SecDebugLog`: it goes through the WAF's logger. The WAF's logger is such a writer too, for a filter configuration
-  without `log_to_envoy: true`. To get audit records on Envoy's stream, use `SecAuditLogType envoy`.
+  `SecDebugLog`: it goes through the WAF's logger. The WAF's logger is such a writer too, for a configuration without
+  `log_to_envoy: true`. To get audit records on Envoy's stream, use `SecAuditLogType envoy`.
 
   ### Audit records in Envoy's log
 
@@ -100,22 +102,27 @@ longDescription: |
     fails to load.
   - Each record is one line at info level: `waf-audit ` followed by the JSON record. Envoy drops the records, without
     an error, when info is not enabled for `dynamic_modules`: under `-l warn`, add
-    `--component-log-level dynamic_modules:info`. Loading such a configuration logs a warning saying so, to stderr
-    whatever `log_to_envoy` says.
+    `--component-log-level dynamic_modules:info` (with `boe run`, `--log-level dynamic_modules:info`). Loading such a
+    configuration logs a warning saying so, to stderr whatever `log_to_envoy` says.
   - A record is logged as ids only when its parts include request or response headers or bodies (`B`, `C`, `D`, `E`,
     `F`, `G`, `I` or `J`), or when it is longer than 15 KiB. The line is then
-    `waf-audit {"transaction_id":"…","unix_timestamp":…,"rule_ids":[…],"bytes":…,"cut":"parts"}`, where `bytes` is the
-    length of the record and `cut` is `parts` or `size`. Coraza lists the matched rules only with part `K`.
+    `waf-audit {"transaction_id":"…","unix_timestamp":…,"rule_ids":[…],"cut":"parts"}`, and `cut` is `parts` or
+    `size`. A record cut for its parts is not formatted at all; a `size` line also has `"bytes":…`, the length of the
+    record. Coraza lists the matched rules only with part `K`.
   - `@coraza.conf` sets `SecAuditLogParts ABIJDEFHZ`, which has header and body parts and no `K`. With it, every
     record is ids only and `rule_ids` is empty. Set `SecAuditLogParts AHKZ`, as above, for whole records that name the
-    matched rules.
+    matched rules. With the CRS, such records can still pass 15 KiB: each matched rule's message carries the rule's
+    full text, its tags, its matched data and its `error_message`. Through Envoy, `/?q=<script>alert(1)</script>` and
+    `/?file=../../etc/passwd` each gave a record of about 17 KB with five matched rules, so each was logged as ids
+    only (`"cut":"size"`, with `rule_ids`).
   - Whole records are not free of request data, and they reach everyone who can read Envoy's log. They carry the
     request URI with its query string, and the matched data of each rule (its `logdata`, such as the value of a
     matched header or argument), in the message and in its data.
   - Full records, with headers and bodies, belong in a file or a remote writer (`SecAuditLogType Serial` with a file,
     `https` or `syslog`).
-  - A newline in a log message breaks the Envoy line unless Envoy runs with `--log-format-escaped`. The records are
-    single-line JSON.
+  - The records are single-line JSON. A newline in another log message breaks the Envoy line unless Envoy runs with
+    `--log-format-escaped`, but that flag also escapes quotes, so a record logged with it is no longer JSON
+    (`waf-audit {\"transaction\":…`).
 
   ## CRS version
 
@@ -214,26 +221,28 @@ longDescription: |
 
   ## Log to Envoy
 
-  The optional `log_to_envoy` setting controls where the WAF's own log lines (rule matches and Coraza's debug log)
-  go. Each filter configuration has its own: it changes only the lines of that
-  configuration's WAF.
+  The optional `log_to_envoy` setting controls where the WAF's own log lines (rule matches, Coraza's debug log and the
+  `using OWASP CRS <version>` line) go. Each configuration has its own, filter or per-route: it changes only the lines
+  of that configuration's WAF.
 
   - `false` (default): to stderr, as before. In the default production `LOG_MODE`, each line is a bare JSON object
     with its own `ts` and `level`.
   - `true`: through Envoy's application log, as described under Coraza logs. Each line then starts with Envoy's
     prefix, and the entry has no `ts` or `level` of its own.
 
-  With `true`, Envoy's log level applies to these lines. The block lines (`949110` and the others) and the matches
-  of rules without a `severity:` are logged at info, so with Envoy below info, as under `-l warn`, they need
-  `--component-log-level dynamic_modules:info`.
+  With `true`, Envoy's log level applies to these lines. The block lines (`949110` and the others), the matches of
+  rules without a `severity:` and the `using OWASP CRS` line are logged at info, so with Envoy below info, as under
+  `-l warn`, they need `--component-log-level dynamic_modules:info` (with `boe run`,
+  `--log-level dynamic_modules:info`).
 
-  Even with `true`, two kinds of message go to stderr: what is logged while the configuration is parsed, such as the
-  `RESPONSE_ONLY` warning, because the setting is known only once it has been parsed; and the load warning of
+  Even with `true`, what is logged while the configuration is parsed, such as the `RESPONSE_ONLY` warning, goes to
+  stderr, because the setting is known only once it has been parsed, and so does the load warning of
   `SecAuditLogType envoy`. `SecAuditLogType envoy` does not need the setting.
 
-  Like `metrics` and `metadata`, the setting is read from the filter configuration only: per-route configurations
-  accept it and ignore it. A per-route configuration's WAF writes its lines to stderr, also on a route under a
-  filter configuration with `log_to_envoy: true`.
+  A per-route configuration builds its own WAF and uses its own `log_to_envoy`, as with `crs_version` and `mode`: it
+  does not inherit the setting of the filter configuration its route sits under. Envoy can build a static route
+  table before it loads any filter configuration of the WAF. A per-route configuration with `true` built then
+  writes its build messages, such as the `using OWASP CRS` line, to stderr; its rule matches still go through Envoy.
 
   ```json
   {
@@ -392,8 +401,8 @@ longDescription: |
   The extension supports per-route configuration, allowing you to specify different WAF rules and policies for different routes in your application. This is useful for tailoring security measures to specific endpoints or services.
 
   The per-route configuration share the same format as the extension configuration and see Envoy's [Dynamic Per Route Configuration](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/http/dynamic_modules/v3/dynamic_modules.proto) for more details on how to set it up.
-  A per-route configuration is complete on its own: it doesn't inherit `crs_version` or `mode` from the filter
-  configuration, so set them on the route too.
+  A per-route configuration is complete on its own: it doesn't inherit `crs_version`, `mode` or `log_to_envoy` from
+  the filter configuration, so set them on the route too.
 type: go
 tags:
   - go

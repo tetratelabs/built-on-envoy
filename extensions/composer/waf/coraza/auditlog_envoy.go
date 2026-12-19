@@ -60,9 +60,9 @@ type envoyAuditWriter struct {
 type auditIDsOnly struct {
 	TransactionID string `json:"transaction_id"`
 	UnixTimestamp int64  `json:"unix_timestamp"`
-	RuleIDs       []int  `json:"rule_ids"` // filled only when part K is enabled
-	Bytes         int    `json:"bytes"`    // length of the formatted record
-	Cut           string `json:"cut"`      // why the record was not logged: "parts" or "size"
+	RuleIDs       []int  `json:"rule_ids"`        // filled only when part K is enabled
+	Bytes         int    `json:"bytes,omitempty"` // length of the formatted record, set only when it is cut for its size
+	Cut           string `json:"cut"`             // why the record was not logged: "parts" or "size"
 }
 
 func (w *envoyAuditWriter) Init(c plugintypes.AuditLogConfig) error {
@@ -81,34 +81,46 @@ func (w *envoyAuditWriter) Write(al plugintypes.AuditLog) error {
 	if w.formatter == nil {
 		return nil
 	}
+	// The parts first: a record cut for them is never formatted.
+	if hasSensitivePart(al.Parts()) {
+		return logIDsOnly(al, 0, cutParts)
+	}
 	record, err := w.formatter.Format(al)
 	if err != nil || len(record) == 0 {
 		return err
 	}
-	if cut := cutReason(al.Parts(), len(record)); cut != "" {
-		if record, err = json.Marshal(idsOnly(al, len(record), cut)); err != nil {
-			return err
-		}
+	if len(record) > maxAuditRecordBytes {
+		return logIDsOnly(al, len(record), cutSize)
 	}
-	// One log call per record, at a fixed level.
-	logger.LogLine(shared.LogLevelInfo, auditLogTag+string(record))
+	logLine(record)
+	return nil
+}
+
+// logLine logs a record or an ids-only line: one log call per record, at a fixed level.
+func logLine(line []byte) {
+	logger.LogLine(shared.LogLevelInfo, auditLogTag+string(line))
+}
+
+// logIDsOnly logs the ids-only line of al instead of its record, of size bytes when it is cut for its size.
+func logIDsOnly(al plugintypes.AuditLog, size int, cut string) error {
+	line, err := json.Marshal(idsOnly(al, size, cut))
+	if err != nil {
+		return err
+	}
+	logLine(line)
 	return nil
 }
 
 func (w *envoyAuditWriter) Close() error { return nil }
 
-// cutReason says why a record with these parts and this formatted length is logged as ids only, or "" when it is
-// logged whole. The parts win when both hold.
-func cutReason(parts ctypes.AuditLogParts, size int) string {
+// hasSensitivePart says whether parts include one of sensitiveParts: a record with such parts is logged as ids only.
+func hasSensitivePart(parts ctypes.AuditLogParts) bool {
 	for _, p := range parts {
 		if sensitiveParts[p] {
-			return cutParts
+			return true
 		}
 	}
-	if size > maxAuditRecordBytes {
-		return cutSize
-	}
-	return ""
+	return false
 }
 
 func idsOnly(al plugintypes.AuditLog, size int, cut string) auditIDsOnly {

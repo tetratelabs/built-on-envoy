@@ -34,8 +34,9 @@ type Config struct {
 	// the local filesystem take precedence when reading a file. Include globs also
 	// match files in UserFS. Absolute paths are resolved from the root of UserFS.
 	UserFS fs.FS
-	// LogToEnvoy is the filter config's log_to_envoy. The WAF logs its rule matches and debug log with the logger it
-	// is built with, so the setting is part of the shared-WAF cache key: the caller passes the logger that matches it.
+	// LogToEnvoy is the log_to_envoy of the filter or per-route configuration. The WAF logs its rule matches and debug
+	// log with the logger it is built with, so the setting is part of the shared-WAF cache key: the caller passes the
+	// logger that matches it.
 	LogToEnvoy bool
 }
 

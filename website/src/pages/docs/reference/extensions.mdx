@@ -692,7 +692,7 @@ List of Coraza SecLang directives. Each entry is a single directive string. Spec
 
 ### log_to_envoy
 
-Send this filter configuration's WAF log lines (rule matches and Coraza's debug log) through Envoy's application log instead of writing them to stderr. With true, Envoy's log level applies: the block lines (949110 and the others) and rules without a severity are logged at info, so with Envoy below info they need --component-log-level dynamic_modules:info. Read from the filter configuration only: per-route configurations ignore it. Defaults to false. The default will change to true in a future release.
+Send this configuration's WAF log lines (rule matches, Coraza's debug log and the "using OWASP CRS" line) through Envoy's application log instead of writing them to stderr. With true, Envoy's log level applies: the block lines (949110 and the others), rules without a severity and the "using OWASP CRS" line are logged at info, so with Envoy below info they need --component-log-level dynamic_modules:info (--log-level dynamic_modules:info with boe run). A per-route configuration uses its own, as with crs_version and mode. Defaults to false. The default will change to true in a future release.
 
 | | |
 |---|---|

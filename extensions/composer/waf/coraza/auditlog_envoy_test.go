@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
@@ -196,12 +197,57 @@ func TestEnvoyWriter_IDsOnlyFields(t *testing.T) {
 	al.messages = append(al.messages, fakeMessage{data: (*fakeData)(nil)}, fakeMessage{})
 	record := writeOne(t, w, al)
 	require.Equal(t, auditIDsOnly{
-		TransactionID: "tx-1", UnixTimestamp: 1765400000, RuleIDs: []int{1001, 942100},
-		Bytes: len(`{"id":"tx-1","pad":""}`), Cut: cutParts,
+		TransactionID: "tx-1", UnixTimestamp: 1765400000, RuleIDs: []int{1001, 942100}, Cut: cutParts,
 	}, decodeIDsOnly(t, record))
+	// The record was not formatted, so there is no length to give.
+	require.NotContains(t, record, `"bytes"`)
 
 	// Without part K there are no rule ids: an empty list, not null.
 	require.Contains(t, writeOne(t, w, newFakeAuditLog("ABZ")), `"rule_ids":[]`)
+}
+
+// countingFormatter counts the records it formats.
+type countingFormatter struct {
+	fakeFormatter
+	calls *atomic.Int32
+}
+
+func (f countingFormatter) Format(al plugintypes.AuditLog) ([]byte, error) {
+	f.calls.Add(1)
+	return f.fakeFormatter.Format(al)
+}
+
+// The parts are checked before the record is formatted: a record cut for them is never formatted.
+func TestEnvoyWriter_PartsCutNotFormatted(t *testing.T) {
+	for _, tc := range []struct {
+		parts   string
+		size    int
+		formats int32
+		cut     string
+	}{
+		{"ABIJDEFHZ", 0, 0, cutParts}, // @coraza.conf's parts
+		{"ABIJDEFHZ", maxAuditRecordBytes + 1, 0, cutParts},
+		{"AHKZ", 0, 1, ""},
+		{"AHKZ", maxAuditRecordBytes + 1, 1, cutSize},
+	} {
+		t.Run(fmt.Sprintf("%s-%d", tc.parts, tc.size), func(t *testing.T) {
+			f := countingFormatter{fakeFormatter{mime: jsonMIME.mime, size: tc.size}, &atomic.Int32{}}
+			record := writeOne(t, newInitWriter(t, f), newFakeAuditLog(tc.parts, 1001))
+			require.Equal(t, tc.formats, f.calls.Load())
+			if tc.cut == "" {
+				require.JSONEq(t, `{"id":"tx-1","pad":""}`, record)
+				return
+			}
+			ids := decodeIDsOnly(t, record)
+			require.Equal(t, tc.cut, ids.Cut)
+			require.Equal(t, []int{1001}, ids.RuleIDs)
+			if tc.cut == cutSize {
+				require.Equal(t, tc.size, ids.Bytes)
+			} else {
+				require.NotContains(t, record, `"bytes"`)
+			}
+		})
+	}
 }
 
 func TestEnvoyWriter_TagAndJSON(t *testing.T) {
@@ -335,7 +381,7 @@ func TestEnvoyWriter_Coraza(t *testing.T) {
 		require.Equal(t, cutParts, ids.Cut)
 		require.Equal(t, []int{1001}, ids.RuleIDs)
 		require.NotEmpty(t, ids.TransactionID)
-		require.Positive(t, ids.Bytes)
+		require.NotContains(t, records[0], `"bytes"`)
 	})
 
 	t.Run("part H without K gives no rule ids", func(t *testing.T) {

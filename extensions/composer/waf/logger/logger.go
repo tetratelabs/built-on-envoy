@@ -48,11 +48,12 @@ type envoySink struct{ EnvoyLogger }
 var envoyLog atomic.Pointer[envoySink]
 
 // UseEnvoyLog installs h as the handle that LogLine and the logger of GetEnvoyLogger log through. It decides nothing
-// about where a filter config's lines go: each filter config gets the logger its log_to_envoy asks for. Any handle
-// will do and it may be kept after its filter config is gone: at the SDK version this module is built with, the Log
-// method of every handle calls the same module-wide host log function and reads no state from the handle. The handle
-// is kept at package level because the SDK exports no log call without one and Coraza gives an audit log writer no
-// handle. If the SDK adds a log call that needs no handle, this function and envoyLog can go.
+// about where a WAF's lines go: each WAF gets the logger that the log_to_envoy of its filter or per-route
+// configuration asks for. Any handle will do and it may be kept after its filter config is gone: at the SDK version
+// this module is built with, the Log method of every handle calls the same module-wide host log function and reads no
+// state from the handle. The handle is kept at package level because the SDK exports no log call without one and
+// Coraza gives an audit log writer no handle. If the SDK adds a log call that needs no handle, this function and
+// envoyLog can go.
 // A nil h puts both back on stderr; only tests pass nil.
 func UseEnvoyLog(h EnvoyLogger) {
 	if h == nil {
@@ -84,16 +85,16 @@ func initLogger() {
 	}
 }
 
-// GetLogger returns the main logger (for backward compatibility). It writes to stderr: it is the logger of the filter
-// configs without log_to_envoy.
+// GetLogger returns the main logger (for backward compatibility). It writes to stderr: it is the logger of the WAFs
+// whose configuration does not set log_to_envoy.
 func GetLogger() *Logger {
 	once.Do(initLogger)
 	return mainLogger
 }
 
-// GetEnvoyLogger returns the logger of the filter configs with log_to_envoy: it logs each entry with one Envoy log call
-// through the handle UseEnvoyLog installed, and writes to stderr as GetLogger's does while there is none. It has the
-// same level and mode as GetLogger's.
+// GetEnvoyLogger returns the logger of the WAFs whose configuration sets log_to_envoy: it logs each entry with one
+// Envoy log call through the handle UseEnvoyLog installed, and writes to stderr as GetLogger's does while there is
+// none, as before the first Create. It has the same level and mode as GetLogger's.
 func GetEnvoyLogger() *Logger {
 	once.Do(initLogger)
 	return envoyLogger

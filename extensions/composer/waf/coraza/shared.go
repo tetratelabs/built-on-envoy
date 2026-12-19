@@ -37,7 +37,7 @@ func newSharedWAFCache() *sharedWAFCache {
 	return &sharedWAFCache{entries: map[[sha256.Size]byte]weak.Pointer[SharedWAF]{}}
 }
 
-// cacheKey is the cache key of the WAF built from directives for a filter config with this log_to_envoy. The setting
+// cacheKey is the cache key of the WAF built from directives for a configuration with this log_to_envoy. The setting
 // is one byte in front of the directives, so that two different pairs never hash the same bytes.
 func cacheKey(directives string, logToEnvoy bool) [sha256.Size]byte {
 	setting := byte('0')

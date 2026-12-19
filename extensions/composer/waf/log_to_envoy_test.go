@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/envoyproxy/envoy/source/extensions/dynamic_modules/sdk/go/shared"
@@ -190,8 +191,8 @@ func createLogTest(t *testing.T, h shared.HttpFilterConfigHandle, directives []s
 }
 
 // matchRequest sends a request on path that matches the rule of logTestDirectives through factory, with perRoute as
-// the route's per-route configuration, and returns the stream's plugin.
-func matchRequest(ctrl *gomock.Controller, factory *wafPluginFactory, perRoute any, path string) *wafPlugin {
+// the route's per-route configuration.
+func matchRequest(ctrl *gomock.Controller, factory *wafPluginFactory, perRoute any, path string) {
 	h := mocks.NewMockHttpFilterHandle(ctrl)
 	h.EXPECT().Log(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 	h.EXPECT().GetMostSpecificConfig().Return(perRoute).AnyTimes()
@@ -208,7 +209,16 @@ func matchRequest(ctrl *gomock.Controller, factory *wafPluginFactory, perRoute a
 		"x-log-test": {"match"},
 	}), true)
 	p.OnStreamComplete()
-	return p
+}
+
+// markerSeq numbers the markers of uniqueMarker.
+var markerSeq atomic.Int64
+
+// uniqueMarker returns prefix followed by a number that no earlier call returned. A test whose directives hold it
+// builds its own WAF also when it is repeated (go test -count): a WAF built from the same directives is shared until
+// the GC collects it, and a shared WAF is not built again, so it logs no build message.
+func uniqueMarker(prefix string) string {
+	return fmt.Sprintf("%s-%d", prefix, markerSeq.Add(1))
 }
 
 // Two filter configs with the same directives, one with log_to_envoy and one without, both live at once: each one's
@@ -232,13 +242,10 @@ func Test_LogToEnvoyPerConfig(t *testing.T) {
 					if setting {
 						path = onPath
 					}
-					p := matchRequest(ctrl, factories[setting], nil, path)
-					require.Same(t, factories[setting].logger, p.logger, "the stream logs with its filter config's logger")
+					matchRequest(ctrl, factories[setting], nil, path)
 				}
 			})
 			require.NotSame(t, factories[true].config, factories[false].config)
-			require.Same(t, logger.GetEnvoyLogger(), factories[true].logger)
-			require.Same(t, logger.GetLogger(), factories[false].logger)
 
 			// true: one line through Envoy, at the level of the rule's severity, and none on stderr.
 			on := rec.get(onPath)
@@ -274,8 +281,6 @@ func Test_LogToEnvoySharedWAF(t *testing.T) {
 	require.Same(t, off.config, absent.config)
 	require.Same(t, on.config, onAgain.config)
 	require.NotSame(t, off.config, on.config)
-	require.Same(t, logger.GetLogger(), absent.logger)
-	require.Same(t, logger.GetEnvoyLogger(), on.logger)
 }
 
 // The messages Coraza logs while it builds the WAF (its debug log of the directives) go where the filter config asked.
@@ -286,7 +291,7 @@ func Test_LogToEnvoyBuildMessages(t *testing.T) {
 	for _, setting := range []bool{true, false} {
 		t.Run(fmt.Sprint(setting), func(t *testing.T) {
 			logger.UseEnvoyLog(nil)
-			marker := "build-messages-" + strings.ReplaceAll(t.Name(), "/", "-")
+			marker := uniqueMarker("build-messages-" + fmt.Sprint(setting))
 			directives := []string{
 				"SecDebugLogLevel 9", "SecMarker " + marker,
 				"SecAuditEngine On", "SecAuditLogFormat JSON", "SecAuditLogType envoy",
@@ -328,38 +333,85 @@ func Test_LogToEnvoyAuditLineEitherWay(t *testing.T) {
 	}
 }
 
-// Per-route configurations accept log_to_envoy and ignore it. A per-route WAF is built with the stderr logger, so its
-// rule matches go to stderr, also on a route under a filter config with log_to_envoy.
+// A per-route configuration builds its own WAF with its own log_to_envoy, and never takes the setting of the filter
+// configuration its route sits under, in either direction.
 func Test_LogToEnvoyPerRoute(t *testing.T) {
-	const marker = "log-to-envoy-per-route"
+	marker := uniqueMarker("log-to-envoy-per-route")
 	logger.UseEnvoyLog(nil)
 	ctrl := gomock.NewController(t)
 	rec := &envoyRecorder{}
 	directives := logTestDirectives(marker)
+	createPerRoute := func(setting any) any {
+		perRoute, err := (&wafPluginConfigFactory{}).CreatePerRoute(logToEnvoyConfig(t, directives, setting))
+		require.NoError(t, err)
+		return perRoute
+	}
 
-	var perRoute any
 	stderr := captureStderr(t, func() {
-		base := createLogTest(t, rec.handle(ctrl, "config", marker), []string{"SecRuleEngine On"}, true)
-		var err error
-		perRoute, err = (&wafPluginConfigFactory{}).CreatePerRoute(logToEnvoyConfig(t, directives, true))
-		require.NoError(t, err)
-		without, err := (&wafPluginConfigFactory{}).CreatePerRoute(logToEnvoyConfig(t, directives, nil))
-		require.NoError(t, err)
-		// The key changes nothing: the same WAF as without it.
-		require.Same(t, without.(*perRouteWafPluginConfig).config, perRoute.(*perRouteWafPluginConfig).config)
+		baseOn := createLogTest(t, rec.handle(ctrl, "on", marker), []string{"SecRuleEngine On"}, true)
+		baseOff := createLogTest(t, rec.handle(ctrl, "off", marker), []string{"SecRuleEngine On"}, false)
+		on, off, absent := createPerRoute(true), createPerRoute(false), createPerRoute(nil)
+		require.Same(t, off.(*perRouteWafPluginConfig).config, absent.(*perRouteWafPluginConfig).config)
+		require.NotSame(t, off.(*perRouteWafPluginConfig).config, on.(*perRouteWafPluginConfig).config)
 
-		matchRequest(ctrl, base, perRoute, "/per-route")
+		matchRequest(ctrl, baseOff, on, "/route-true-under-false")
+		matchRequest(ctrl, baseOn, off, "/route-false-under-true")
+		matchRequest(ctrl, baseOn, absent, "/route-absent-under-true")
 
-		// What parsing a per-route config logs goes to stderr too.
-		_, err = (&wafPluginConfigFactory{}).CreatePerRoute([]byte(`{"mode":"RESPONSE_ONLY","log_to_envoy":true}`))
+		// What parsing a per-route config logs goes to stderr, as for a filter config.
+		_, err := (&wafPluginConfigFactory{}).CreatePerRoute([]byte(`{"mode":"RESPONSE_ONLY","log_to_envoy":true}`))
 		require.NoError(t, err)
 	})
-	require.Empty(t, rec.get(marker))
-	lines := stderrEntries(t, stderr, marker)
+
+	// true under false: through Envoy, at the level of the rule's severity, and not on stderr.
+	lines := rec.get("/route-true-under-false")
 	require.Len(t, lines, 1)
-	require.Equal(t, "error", lines[0]["level"])
-	require.Contains(t, lines[0]["msg"], "/per-route")
+	require.Equal(t, shared.LogLevelError, lines[0].level)
+	require.NotContains(t, stderr, "/route-true-under-false")
+
+	// false and absent under true: on stderr, in its format, and not through Envoy.
+	for _, path := range []string{"/route-false-under-true", "/route-absent-under-true"} {
+		entries := stderrEntries(t, stderr, path)
+		require.Len(t, entries, 1, path)
+		require.Equal(t, "error", entries[0]["level"], path)
+		require.Empty(t, rec.get(path), path)
+	}
 	require.Len(t, stderrEntries(t, stderr, "RESPONSE_ONLY mode is deprecated"), 1)
+}
+
+// Envoy can build a static route table before any filter config's Create has installed the handle. A per-route WAF
+// with log_to_envoy built then writes its build messages to stderr; its rule matches go through Envoy once a Create
+// has installed a handle, whatever that filter config's own setting.
+func Test_LogToEnvoyPerRouteBeforeCreate(t *testing.T) {
+	marker := uniqueMarker("per-route-before-create")
+	logger.UseEnvoyLog(nil)
+	// Coraza's debug log of the directives it parses is a build message; level 0 at the end keeps requests quiet.
+	directives := append([]string{"SecDebugLogLevel 9", "SecMarker " + marker}, logTestDirectives(marker)...)
+	directives = append(directives, "SecDebugLogLevel 0")
+	config, err := json.Marshal(map[string]any{"directives": directives, "log_to_envoy": true, "crs_version": "latest"})
+	require.NoError(t, err)
+
+	var perRoute any
+	built := captureStderr(t, func() {
+		perRoute, err = (&wafPluginConfigFactory{}).CreatePerRoute(config)
+		require.NoError(t, err)
+	})
+	require.NotEmpty(t, stderrEntries(t, built, "Parsing directive"))
+	require.NotEmpty(t, stderrEntries(t, built, marker))
+	crsLine := stderrEntries(t, built, "using OWASP CRS ")
+	require.Len(t, crsLine, 1)
+	require.Equal(t, "latest", crsLine[0]["crs_version"])
+
+	ctrl := gomock.NewController(t)
+	rec := &envoyRecorder{}
+	stderr := captureStderr(t, func() {
+		base := createLogTest(t, rec.handle(ctrl, "config", marker), []string{"SecRuleEngine On"}, false)
+		matchRequest(ctrl, base, perRoute, "/per-route-before-create")
+	})
+	lines := rec.get("/per-route-before-create")
+	require.Len(t, lines, 1)
+	require.Equal(t, shared.LogLevelError, lines[0].level)
+	require.NotContains(t, stderr, "/per-route-before-create")
 }
 
 func Test_LogToEnvoyNotBoolean(t *testing.T) {

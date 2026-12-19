@@ -31,8 +31,8 @@ func Test_ParseConfig(t *testing.T) {
 		// REQUEST_ONLY is the default when no mode is set.
 		require.Equal(t, modeRequestOnly, cfg.mode)
 		require.Equal(t, defaultRequestURIPathOnly, cfg.requestURIPathOnly)
-		require.Equal(t, defaultLogToEnvoy, cfg.logToEnvoy)
-		require.False(t, cfg.logToEnvoy)
+		require.Equal(t, defaultLogToEnvoy, cfg.engine.LogToEnvoy)
+		require.False(t, cfg.engine.LogToEnvoy)
 		require.Equal(t, metricsConfig{}, cfg.metrics)
 		require.Equal(t, metadataConfig{}, cfg.metadata)
 	})
@@ -95,7 +95,7 @@ func Test_ParseConfig(t *testing.T) {
 				}
 				cfg, err := parseConfig(marshal(t, m), logger.GetLogger())
 				require.NoError(t, err)
-				require.Equal(t, tc.expected, cfg.logToEnvoy)
+				require.Equal(t, tc.expected, cfg.engine.LogToEnvoy)
 			})
 		}
 		_, err := parseConfig(marshal(t, map[string]any{"directives": []string{"Include @coraza.conf"}, "log_to_envoy": "yes"}), logger.GetLogger())
