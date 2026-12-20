@@ -23,7 +23,7 @@ require (
 	github.com/google/go-containerregistry v0.22.1
 	github.com/jcchavezs/mergefs v0.1.1
 	github.com/lestrrat-go/jwx/v3 v3.5.1
-	github.com/open-policy-agent/opa v1.23.2
+	github.com/open-policy-agent/opa v1.23.3
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/mock v0.6.0
