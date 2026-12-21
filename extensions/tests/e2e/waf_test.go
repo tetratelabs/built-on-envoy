@@ -278,6 +278,12 @@ const (
 	envoyLogFmt = "testdata/waf/envoy-%s.log" // one per crs_version alias, so a failed run keeps its log
 	albedoLogs  = "testdata/waf/albedo.log"
 	ftwPort     = 1064
+	// goFTW is run with "go run" rather than as a tool of tools/go.mod, so it builds with its own
+	// go.mod dependencies: ftw-tests-schema needs a go.yaml.in/yaml/v4 release candidate, while
+	// other tools require yaml/v4 v4.0.0, which no longer calls its gopkg.in/yaml.v3 Node hooks.
+	// Update the version by hand, since Dependabot does not track it.
+	// TODO(nacx): Move FTW back to go tools once it is upgraded to use yaml/v4 v4.0.0
+	goFTW = "github.com/coreruleset/go-ftw/v2@v2.8.0"
 )
 
 // ftwAliases are the crs_version values of the WAF, each with the go-ftw configuration reviewed
@@ -343,8 +349,7 @@ func runFTW(t *testing.T, alias, crsVersion, ftwConf string) {
 	requireLoadedCRSVersion(t, envoyLog, alias, crsVersion)
 
 	cmdArgs := []string{
-		"tool", "-modfile=../../../tools/go.mod",
-		"go-ftw",
+		"run", goFTW,
 		"run",
 		"-d", crsDir,
 		"-l", envoyLog,
