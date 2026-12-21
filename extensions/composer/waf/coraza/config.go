@@ -34,15 +34,19 @@ type Config struct {
 	// the local filesystem take precedence when reading a file. Include globs also
 	// match files in UserFS. Absolute paths are resolved from the root of UserFS.
 	UserFS fs.FS
+	// LogToEnvoy is the log_to_envoy of the filter or per-route configuration. The WAF logs its rule matches and debug
+	// log with the logger it is built with, so the setting is part of the shared-WAF cache key: the caller passes the
+	// logger that matches it.
+	LogToEnvoy bool
 }
 
 // ErrUnsupportedCRSVersion is wrapped by the error GetOrCreateSharedWAFFromConfig returns when crs_version
 // selects no CRS version, so callers can tell it apart with errors.Is.
 var ErrUnsupportedCRSVersion = errors.New("unsupported crs_version")
 
-// GetOrCreateSharedWAFFromConfig returns the WAF built from cfg. The WAF is shared: a live one
-// built from the same directives and CRS version is reused if the files it was built from are
-// unchanged.
+// GetOrCreateSharedWAFFromConfig returns the WAF built from cfg, logging with l. The WAF is shared: a live one
+// built from the same directives, CRS version and LogToEnvoy is reused if the files it was built from are
+// unchanged. l must be the logger cfg.LogToEnvoy asks for.
 func GetOrCreateSharedWAFFromConfig(cfg Config, l *zap.Logger) (*SharedWAF, error) {
 	crs, err := lookupCRSBundle(cfg.CRSVersion)
 	if err != nil {
@@ -56,7 +60,7 @@ func GetOrCreateSharedWAFFromConfig(cfg Config, l *zap.Logger) (*SharedWAF, erro
 	if cfg.UserFS != nil {
 		rootFS = mergefs.Merge(crs.fs, userFS{cfg.UserFS})
 	}
-	return crs.wafs.getOrCreate(cfg.Directives, l, rootFS)
+	return crs.wafs.getOrCreate(cfg.Directives, cfg.LogToEnvoy, l, rootFS)
 }
 
 // userFS adapts a UserFS for mergefs and Coraza:

@@ -195,6 +195,68 @@ func TestWAFSmoke(t *testing.T) {
 	})
 }
 
+// auditLogToEnvoyLog is the log of TestWAFLogToEnvoy, kept for CI when the test fails.
+const auditLogToEnvoyLog = "testdata/waf/envoy-log-to-envoy.log"
+
+// TestWAFLogToEnvoy runs SecAuditLogType envoy with log_to_envoy: a request's rule match and its audit record are
+// both lines of Envoy's log, on the dynamic_modules logger.
+func TestWAFLogToEnvoy(t *testing.T) {
+	internaltesting.SkipIfEnvoyNotSupportedByExtension(t, "composer")
+
+	const config = `{
+	"log_to_envoy": true,
+	"directives": [
+		"SecRuleEngine On",
+		"SecAuditEngine On",
+		"SecAuditLogType envoy",
+		"SecAuditLogFormat JSON",
+		"SecAuditLogParts AHKZ",
+		"SecRule ARGS:e2e \"@streq audit\" \"id:4242,phase:1,log,deny,status:403,msg:'Coraza E2E - log to Envoy'\""
+	]
+}`
+
+	internaltesting.TestCLIOutputFile.Set(t, auditLogToEnvoyLog)
+	ports := internaltesting.FreePorts(t, 2)
+	internaltesting.RunEnvoy(t, cliBin, ports[0], ports[1],
+		// boe's default is all:error; the rule match (no severity) and the audit record are logged at info.
+		"--log-level", "dynamic_modules:info",
+		"--log-format", "[%Y-%m-%d %T.%e][%t][%l][%n] %v",
+		"--local", "../../composer/waf",
+		"--config", config)
+
+	url := fmt.Sprintf("http://localhost:%d/status/200?e2e=audit", ports[0])
+	internaltesting.RequireEventuallyGet(t, url, internaltesting.EqualStatus(403))
+
+	// Both are logged when the stream completes, which can be after the client has the response.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		// #nosec G304 G703 -- auditLogToEnvoyLog is this test's own log file
+		data, err := os.ReadFile(filepath.Clean(auditLogToEnvoyLog))
+		if !assert.NoError(c, err) {
+			return
+		}
+		var match, audit bool
+		for _, line := range strings.Split(string(data), "\n") {
+			loc := dynamicModulesLine.FindStringIndex(line)
+			if loc == nil {
+				continue
+			}
+			msg := line[loc[1]:]
+			if strings.HasPrefix(msg, "{") && strings.Contains(msg, `[id \"4242\"]`) {
+				match = true
+			}
+			if strings.HasPrefix(msg, "waf-audit {") && strings.Contains(msg, `"id":4242`) {
+				audit = true
+			}
+		}
+		assert.True(c, match, "no rule match for 4242 on Envoy's dynamic_modules logger")
+		assert.True(c, audit, "no waf-audit record for 4242 on Envoy's dynamic_modules logger")
+	}, 30*time.Second, 200*time.Millisecond)
+}
+
+// dynamicModulesLine matches the prefix of a line of Envoy's dynamic_modules logger, at info, in the log format of
+// TestWAFLogToEnvoy.
+var dynamicModulesLine = regexp.MustCompile(`^\[[^\]]+\]\[\d+\]\[info\]\[dynamic_modules\] `)
+
 // connectStatus sends "CONNECT www.example.com:443" with the given raw header lines and returns the
 // status of the response. It fails if no response arrives within 10 seconds.
 func connectStatus(t *testing.T, proxyPort int, headers string) int {

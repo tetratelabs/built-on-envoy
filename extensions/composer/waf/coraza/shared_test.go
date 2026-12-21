@@ -6,7 +6,6 @@
 package coraza
 
 import (
-	"crypto/sha256"
 	"io/fs"
 	"runtime"
 	"testing"
@@ -21,7 +20,7 @@ import (
 func (c *sharedWAFCache) cached(directives string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, ok := c.entries[sha256.Sum256([]byte(directives))]
+	_, ok := c.entries[cacheKey(directives, false)]
 	return ok
 }
 
@@ -29,20 +28,42 @@ func TestSharedWAF_SameDirectivesShareInstance(t *testing.T) {
 	c := newSharedWAFCache()
 	root := fstest.MapFS{}
 
-	a, err := c.getOrCreate(`SecRule REQUEST_URI "@rx ^/a$" "id:1,phase:1,deny"`, zap.NewNop(), root)
+	a, err := c.getOrCreate(`SecRule REQUEST_URI "@rx ^/a$" "id:1,phase:1,deny"`, false, zap.NewNop(), root)
 	require.NoError(t, err)
-	again, err := c.getOrCreate(`SecRule REQUEST_URI "@rx ^/a$" "id:1,phase:1,deny"`, zap.NewNop(), root)
+	again, err := c.getOrCreate(`SecRule REQUEST_URI "@rx ^/a$" "id:1,phase:1,deny"`, false, zap.NewNop(), root)
 	require.NoError(t, err)
-	other, err := c.getOrCreate(`SecRule REQUEST_URI "@rx ^/b$" "id:1,phase:1,deny"`, zap.NewNop(), root)
+	other, err := c.getOrCreate(`SecRule REQUEST_URI "@rx ^/b$" "id:1,phase:1,deny"`, false, zap.NewNop(), root)
 	require.NoError(t, err)
 
 	require.Same(t, a, again)
 	require.NotSame(t, a, other)
 }
 
+// The WAF logs with the logger it is built with, so the same directives give one WAF per log_to_envoy.
+func TestSharedWAF_LogToEnvoyInKey(t *testing.T) {
+	c := newSharedWAFCache()
+	root := fstest.MapFS{}
+	const directives = `SecRule REQUEST_URI "@rx ^/a$" "id:1,phase:1,deny"`
+
+	stderr, err := c.getOrCreate(directives, false, zap.NewNop(), root)
+	require.NoError(t, err)
+	envoy, err := c.getOrCreate(directives, true, zap.NewNop(), root)
+	require.NoError(t, err)
+	envoyAgain, err := c.getOrCreate(directives, true, zap.NewNop(), root)
+	require.NoError(t, err)
+	stderrAgain, err := c.getOrCreate(directives, false, zap.NewNop(), root)
+	require.NoError(t, err)
+
+	require.NotSame(t, stderr, envoy)
+	require.Same(t, envoy, envoyAgain)
+	require.Same(t, stderr, stderrAgain)
+	// One byte in front of the directives: a setting cannot be taken for the start of other directives.
+	require.NotEqual(t, cacheKey("1"+directives, false), cacheKey(directives, true))
+}
+
 func TestSharedWAF_InvalidDirectives(t *testing.T) {
 	c := newSharedWAFCache()
-	_, err := c.getOrCreate("SecRuleEngine Invalid", zap.NewNop(), fstest.MapFS{})
+	_, err := c.getOrCreate("SecRuleEngine Invalid", false, zap.NewNop(), fstest.MapFS{})
 	require.ErrorContains(t, err, "failed to create WAF")
 	require.False(t, c.cached("SecRuleEngine Invalid"))
 }
@@ -89,20 +110,20 @@ func TestSharedWAF_RebuiltWhenInputsChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newSharedWAFCache()
 
-			first, err := c.getOrCreate(tc.directives, zap.NewNop(), tc.root)
+			first, err := c.getOrCreate(tc.directives, false, zap.NewNop(), tc.root)
 			require.NoError(t, err)
-			unchanged, err := c.getOrCreate(tc.directives, zap.NewNop(), tc.root)
+			unchanged, err := c.getOrCreate(tc.directives, false, zap.NewNop(), tc.root)
 			require.NoError(t, err)
 			require.Same(t, first, unchanged)
 
 			tc.change(tc.root)
-			rebuilt, err := c.getOrCreate(tc.directives, zap.NewNop(), tc.root)
+			rebuilt, err := c.getOrCreate(tc.directives, false, zap.NewNop(), tc.root)
 			require.NoError(t, err)
 			require.NotSame(t, first, rebuilt)
 			// The previous WAF keeps working for the configs and streams still holding it.
 			require.NotNil(t, first.NewTransaction())
 
-			again, err := c.getOrCreate(tc.directives, zap.NewNop(), tc.root)
+			again, err := c.getOrCreate(tc.directives, false, zap.NewNop(), tc.root)
 			require.NoError(t, err)
 			require.Same(t, rebuilt, again)
 		})
@@ -113,7 +134,7 @@ func TestSharedWAF_ReleasedWhenUnreferenced(t *testing.T) {
 	const directives = `SecRule REQUEST_URI "@rx ^/release$" "id:1,phase:1,deny"`
 	c := newSharedWAFCache()
 
-	s, err := c.getOrCreate(directives, zap.NewNop(), fstest.MapFS{})
+	s, err := c.getOrCreate(directives, false, zap.NewNop(), fstest.MapFS{})
 	require.NoError(t, err)
 	runtime.GC()
 	require.True(t, c.cached(directives), "a referenced WAF must stay cached")
@@ -131,10 +152,10 @@ func TestSharedWAF_ReleaseOfReplacedWAFKeepsNewEntry(t *testing.T) {
 	c := newSharedWAFCache()
 	root := fstest.MapFS{"rules.conf": {Data: []byte(`SecRule REQUEST_URI "@rx ^/v1$" "id:1,phase:1,deny"`)}}
 
-	old, err := c.getOrCreate(directives, zap.NewNop(), root)
+	old, err := c.getOrCreate(directives, false, zap.NewNop(), root)
 	require.NoError(t, err)
 	root["rules.conf"] = &fstest.MapFile{Data: []byte(`SecRule REQUEST_URI "@rx ^/v2$" "id:1,phase:1,deny"`)}
-	current, err := c.getOrCreate(directives, zap.NewNop(), root)
+	current, err := c.getOrCreate(directives, false, zap.NewNop(), root)
 	require.NoError(t, err)
 
 	// Wait for the replaced WAF to be collected and its cleanup to run.
@@ -149,7 +170,7 @@ func TestSharedWAF_ReleaseOfReplacedWAFKeepsNewEntry(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	again, err := c.getOrCreate(directives, zap.NewNop(), root)
+	again, err := c.getOrCreate(directives, false, zap.NewNop(), root)
 	require.NoError(t, err)
 	require.Same(t, current, again, "releasing the replaced WAF must not evict the current one")
 }

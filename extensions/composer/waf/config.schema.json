@@ -25,6 +25,10 @@
       "type": "boolean",
       "description": "Pass Coraza the request path and query (e.g. \"/api?x=1\") instead of the absolute URL (e.g. \"https://example.com/api?x=1\") as the request target, which REQUEST_URI_RAW and REQUEST_LINE hold. REQUEST_URI is the path and query either way. Defaults to false. The default will change to true in a future release."
     },
+    "log_to_envoy": {
+      "type": "boolean",
+      "description": "Send this configuration's WAF log lines (rule matches, Coraza's debug log and the \"using OWASP CRS\" line) through Envoy's application log instead of writing them to stderr. With true, Envoy's log level applies: the block lines (949110 and the others), rules without a severity and the \"using OWASP CRS\" line are logged at info, so with Envoy below info they need --component-log-level dynamic_modules:info (--log-level dynamic_modules:info with boe run). A per-route configuration uses its own, as with crs_version and mode. Defaults to false. The default will change to true in a future release."
+    },
     "metadata": {
       "type": "object",
       "description": "Settings of the dynamic metadata the WAF sets. Read from the filter configuration only: per-route configurations do not override them.",

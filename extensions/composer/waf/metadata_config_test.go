@@ -127,6 +127,7 @@ func Test_InvalidMetadataConfigRejectsFilterConfig(t *testing.T) {
 			configHandle := mocks.NewMockHttpFilterConfigHandle(ctrl)
 			expectConfigLoadFailed(configHandle, "config")
 			_, err := (&wafPluginConfigFactory{}).Create(configHandle, config)
+			stderrLogOnCleanup(t)
 			require.ErrorContains(t, err, "invalid metadata")
 
 			_, err = (&wafPluginConfigFactory{}).CreatePerRoute(config)

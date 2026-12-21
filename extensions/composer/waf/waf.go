@@ -62,7 +62,6 @@ func (f *wafPluginFactory) Create(handle shared.HttpFilterHandle) shared.HttpFil
 	}
 
 	return &wafPlugin{
-		logger:             logger.GetLogger(),
 		handle:             handle,
 		config:             config,
 		mode:               mode,
@@ -78,6 +77,10 @@ type wafPluginConfigFactory struct {
 }
 
 func (f *wafPluginConfigFactory) Create(handle shared.HttpFilterConfigHandle, unparsedConfig []byte) (shared.HttpFilterFactory, error) {
+	// Installed first: the envoy audit log writer logs through it, and so does the logger of the WAFs whose
+	// configuration sets log_to_envoy, so that Envoy is the only writer on its log stream.
+	logger.UseEnvoyLog(handle)
+
 	var cfg config
 	var wafConfig *waf.SharedWAF
 	// Defined first, so that a refusal at any step below is counted.
@@ -89,7 +92,7 @@ func (f *wafPluginConfigFactory) Create(handle shared.HttpFilterConfigHandle, un
 			recordConfigLoadFailed(handle, loadFailed, configLoadFailureConfig)
 			return nil, err
 		}
-		if wafConfig, err = waf.GetOrCreateSharedWAFFromConfig(cfg.engine, logger.GetLogger()); err != nil {
+		if wafConfig, err = waf.GetOrCreateSharedWAFFromConfig(cfg.engine, wafLogger(cfg.engine)); err != nil {
 			recordConfigLoadFailed(handle, loadFailed, sharedWAFFailure(err))
 			return nil, err
 		}
@@ -110,6 +113,15 @@ func (f *wafPluginConfigFactory) Create(handle shared.HttpFilterConfigHandle, un
 	return factory, nil
 }
 
+// wafLogger returns the logger that the WAF built from c logs with: the one its log_to_envoy asks for. What parsing
+// the configuration logged went to stderr, because the setting is known only once it is parsed.
+func wafLogger(c waf.Config) *logger.Logger {
+	if c.LogToEnvoy {
+		return logger.GetEnvoyLogger()
+	}
+	return logger.GetLogger()
+}
+
 // sharedWAFFailure returns the waf_config_load_failed reason for an error of
 // waf.GetOrCreateSharedWAFFromConfig.
 func sharedWAFFailure(err error) configLoadFailure {
@@ -124,11 +136,14 @@ func sharedWAFFailure(err error) configLoadFailure {
 func (f *wafPluginConfigFactory) CreatePerRoute(unparsedConfig []byte) (any, error) {
 	// Per-route configurations do not override the metrics and metadata settings, but an invalid metrics
 	// or metadata object is rejected here too, as parseConfig does for the whole configuration.
+	// A per-route configuration builds its own WAF with its own log_to_envoy, as with crs_version and mode. Before
+	// the first Create has installed Envoy's log handle, the logger of log_to_envoy writes to stderr, so a per-route
+	// WAF built then logs its build messages there; its rule matches go through Envoy once a handle is installed.
 	cfg, err := parseConfig(unparsedConfig, logger.GetLogger())
 	if err != nil {
 		return nil, err
 	}
-	wafConfig, err := waf.GetOrCreateSharedWAFFromConfig(cfg.engine, logger.GetLogger())
+	wafConfig, err := waf.GetOrCreateSharedWAFFromConfig(cfg.engine, wafLogger(cfg.engine))
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +157,6 @@ func (f *wafPluginConfigFactory) CreatePerRoute(unparsedConfig []byte) (any, err
 // The plugin struct that implements the actual logic.
 type wafPlugin struct {
 	shared.EmptyHttpFilter
-	logger             *logger.Logger
 	handle             shared.HttpFilterHandle
 	config             *waf.SharedWAF
 	mode               wafMode

@@ -39,6 +39,10 @@ const (
 // It is planned to become true in a future release.
 const defaultRequestURIPathOnly = false
 
+// defaultLogToEnvoy is the default for log_to_envoy.
+// It is planned to become true in a future release.
+const defaultLogToEnvoy = false
+
 // config is the parsed WAF filter configuration: the filter configuration and the per-route
 // configurations are both parsed into it, as a whole, by parseConfig.
 type config struct {
@@ -66,6 +70,7 @@ func parseConfig(configBytes []byte, l *zap.Logger) (config, error) {
 		Directives         []string        `json:"directives"`
 		ModeString         string          `json:"mode"`
 		RequestURIPathOnly *bool           `json:"request_uri_path_only,omitempty"`
+		LogToEnvoy         *bool           `json:"log_to_envoy,omitempty"`
 		CRSVersion         string          `json:"crs_version,omitempty"`
 		Metrics            json.RawMessage `json:"metrics"`
 		Metadata           json.RawMessage `json:"metadata"`
@@ -95,6 +100,11 @@ func parseConfig(configBytes []byte, l *zap.Logger) (config, error) {
 		requestURIPathOnly = *y.RequestURIPathOnly
 	}
 
+	logToEnvoy := defaultLogToEnvoy
+	if y.LogToEnvoy != nil {
+		logToEnvoy = *y.LogToEnvoy
+	}
+
 	metrics, err := parseMetrics(y.Metrics)
 	if err != nil {
 		return config{}, err
@@ -106,7 +116,9 @@ func parseConfig(configBytes []byte, l *zap.Logger) (config, error) {
 	}
 
 	return config{
-		engine:             waf.Config{Directives: strings.Join(y.Directives, "\n"), CRSVersion: y.CRSVersion},
+		engine: waf.Config{
+			Directives: strings.Join(y.Directives, "\n"), CRSVersion: y.CRSVersion, LogToEnvoy: logToEnvoy,
+		},
 		mode:               mode,
 		requestURIPathOnly: requestURIPathOnly,
 		metrics:            metrics,
