@@ -4,7 +4,7 @@
 # the root of the repo.
 
 name: switchyard
-version: 0.1.7
+version: 0.1.8
 minEnvoyVersion: 1.39.0
 categories:
   - AI
