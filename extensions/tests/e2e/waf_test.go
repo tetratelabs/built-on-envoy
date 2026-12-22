@@ -7,6 +7,7 @@ package integration
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -276,8 +277,10 @@ func connectStatus(t *testing.T, proxyPort int, headers string) int {
 
 const (
 	envoyLogFmt = "testdata/waf/envoy-%s.log" // one per crs_version alias, so a failed run keeps its log
-	albedoLogs  = "testdata/waf/albedo.log"
-	ftwPort     = 1064
+	// ftwLogFmt is the copy of envoyLogFmt that go-ftw reads: see unescapeLogForFTW.
+	ftwLogFmt  = "testdata/waf/envoy-%s.ftw.log"
+	albedoLogs = "testdata/waf/albedo.log"
+	ftwPort    = 1064
 	// goFTW is run with "go run" rather than as a tool of tools/go.mod, so it builds with its own
 	// go.mod dependencies: ftw-tests-schema needs a go.yaml.in/yaml/v4 release candidate, while
 	// other tools require yaml/v4 v4.0.0, which no longer calls its gopkg.in/yaml.v3 Node hooks.
@@ -347,12 +350,14 @@ func runFTW(t *testing.T, alias, crsVersion, ftwConf string) {
 		"--local", "../../composer/waf",
 		"--config", config)
 	requireLoadedCRSVersion(t, envoyLog, alias, crsVersion)
+	ftwLog := fmt.Sprintf(ftwLogFmt, alias)
+	unescapeLogForFTW(t, envoyLog, ftwLog)
 
 	cmdArgs := []string{
 		"run", goFTW,
 		"run",
 		"-d", crsDir,
-		"-l", envoyLog,
+		"-l", ftwLog,
 		"--config", ftwConf,
 		"--show-failures-only",
 		"--read-timeout=30s",
@@ -375,6 +380,47 @@ func runFTW(t *testing.T, alias, crsVersion, ftwConf string) {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	require.NoError(t, cmd.Run())
+}
+
+// unescapeLogForFTW copies the lines written to src into dst, with every \" turned into ", until the test ends. The
+// WAF logs each rule match as a JSON object, so Coraza's message has its quotes escaped in Envoy's log. go-ftw's
+// expect_ids allows for that, but a match_regex such as `\[id "941160"\]` needs the quotes as Coraza writes them.
+func unescapeLogForFTW(t *testing.T, src, dst string) {
+	t.Helper()
+	// #nosec G304 G703 -- src and dst are this test's own log files, from envoyLogFmt and ftwLogFmt
+	in, err := os.Open(filepath.Clean(src))
+	require.NoError(t, err)
+	// #nosec G304 G703 -- see above
+	out, err := os.Create(filepath.Clean(dst))
+	require.NoError(t, err)
+
+	done, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		r := bufio.NewReader(in)
+		var line []byte
+		for {
+			chunk, err := r.ReadBytes('\n')
+			line = append(line, chunk...)
+			if err == nil {
+				_, _ = out.Write(bytes.ReplaceAll(line, []byte(`\"`), []byte(`"`)))
+				line = line[:0]
+				continue
+			}
+			// At the end of what Envoy has written so far: keep the partial line and wait for more.
+			select {
+			case <-done:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(done)
+		<-stopped
+		_ = in.Close()
+		_ = out.Close()
+	})
 }
 
 // requireLoadedCRSVersion checks that the WAF loaded crsVersion for alias, from the
