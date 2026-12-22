@@ -201,9 +201,9 @@ longDescription: |
 
   ## Request URI
 
-  `REQUEST_URI` is always the path and query, e.g. `/api?x=1`, as in other Coraza and ModSecurity integrations, so
-  path-based rules such as `SecRule REQUEST_URI "@beginsWith /api/"` work in both modes. Use `REQUEST_HEADERS:Host`
-  for the host.
+  `REQUEST_URI` is always the path and query, percent-decoded once, e.g. `/api?x=1`, as in other Coraza and
+  ModSecurity integrations, so path-based rules such as `SecRule REQUEST_URI "@beginsWith /api/"` work in both modes.
+  Use `REQUEST_URI_RAW` for the request target as sent, and `REQUEST_HEADERS:Host` for the host.
 
   The optional `request_uri_path_only` setting controls the request target passed to Coraza, which is what
   `REQUEST_URI_RAW` and `REQUEST_LINE` hold.

@@ -7,7 +7,7 @@
 // These tests include validating that certain coraza build tags are enabled by default in the plugin.
 // Details on each build tag can be found at https://github.com/corazawaf/coraza?tab=readme-ov-file#build-tags
 
-//go:build coraza.rule.case_sensitive_args_keys && coraza.rule.no_regex_multiline && coraza.rule.mandatory_rule_id_check
+//go:build coraza.rule.case_sensitive_args_keys && !coraza.rule.regex_multiline && coraza.rule.mandatory_rule_id_check
 
 package waf
 
@@ -91,9 +91,8 @@ func Test_CaseSensitiveArgsKeys(t *testing.T) {
 	}
 }
 
-// Verify the coraza.rule.no_regex_multiline build tag is used.
-// By default the @rx operator in coraza should not have the multiline regex modifier active
-// anymore.
+// Verify that @rx anchors ^ and $ to the whole value, as CRS expects. This is Coraza's default since
+// v3.9.0; the coraza.rule.regex_multiline build tag would restore per-line anchors.
 func Test_NoRegexMultiline(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -115,7 +114,7 @@ func Test_NoRegexMultiline(t *testing.T) {
 		},
 		{
 			name: "evil on a separate line does not trigger rule",
-			// ARGS:param decodes to "good\nevil". With no_regex_multiline, ^evil$ requires
+			// ARGS:param decodes to "good\nevil". Without multiline anchors, ^evil$ requires
 			// the whole value to equal "evil", so the multi-line value does not match.
 			path:              "/?param=good%0Aevil",
 			wantHeadersStatus: shared.HeadersStatusContinue,
