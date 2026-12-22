@@ -25,8 +25,20 @@ type ValidationOptions struct {
 
 // ValidateConfig validates a JSON WAF configuration using the same parser and
 // WAF construction code as the Envoy filter, without creating a filter handle.
+//
 // It validates a concrete configuration, as supplied to a per-route filter,
 // rather than the empty filter configuration used to enable route overrides.
+//
+// Consumers must build their applications with the same Coraza build tags
+// used by Composer:
+//
+//   - coraza.rule.case_sensitive_args_keys
+//   - coraza.rule.no_regex_multiline
+//   - coraza.rule.mandatory_rule_id_check
+//
+// Validation returns an error if any of these build tags are missing.
+// See Composer's Makefile.common for the runtime build configuration.
+//
 // It does not process HTTP traffic or validate Envoy-specific metric creation.
 // Configuration loading may access files or have other side effects; callers
 // must isolate untrusted configurations and enforce their own resource limits.
