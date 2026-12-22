@@ -132,8 +132,8 @@ longDescription: |
 
   | `crs_version` | Selects |
   |---|---|
-  | not set, or `lts` | The CRS LTS release (currently 4.25.2) |
-  | `latest` | The newest CRS release (currently 4.31.0) |
+  | not set, or `lts` | The CRS LTS release (currently 4.25.3) |
+  | `latest` | The newest CRS release (currently 4.32.0) |
 
   Other values are rejected. Each extension release embeds the newest CRS release and the newest CRS LTS release, so
   an extension upgrade can move both to a newer CRS version; the release notes say when it does, and the WAF logs the
