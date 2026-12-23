@@ -127,6 +127,6 @@ boe debug --help
 | `--username` | Username for the OCI registry. | `string` | - | `BOE_REGISTRY_USERNAME` | No |
 | `--password` | Password for the OCI registry. | `string` | - | `BOE_REGISTRY_PASSWORD` | No |
 | `--debug-port` | Port for the debug server attached to Envoy. | `uint32` | `2345` | `BOE_DEBUG_PORT` | No |
-| `--debug-server-path` | Path to the debug server binary: dlv for Go extensions (instead of the Delve that boe builds; it must include go-delve/delve#4456, or it may not be able to list goroutines), or gdbserver (Linux) or debugserver (macOS) for Rust extensions. | `string` | - | `BOE_DEBUG_SERVER_PATH` | No |
+| `--debug-server-path` | Path to the debug server binary: dlv for Go extensions (instead of the Delve that boe builds; it must be v1.28.0 or later, or it may not be able to list goroutines), or gdbserver (Linux) or debugserver (macOS) for Rust extensions. | `string` | - | `BOE_DEBUG_SERVER_PATH` | No |
 | `--rebuild-dlv` | Rebuild the Delve used for Go extensions even if it is already in the cache. | `bool` | - | `BOE_REBUILD_DLV` | No |
 

@@ -23,8 +23,8 @@ import (
 const (
 	// DelveVersion is the version of Delve built by boe. Debugging a Go runtime that lives in a shared
 	// library loaded by a non-Go process (libcomposer.so in Envoy) after attaching to it requires
-	// https://github.com/go-delve/delve/pull/4456, not yet in a Delve release.
-	DelveVersion = "v1.27.3-0.20261104171615-749588dac987"
+	// https://github.com/go-delve/delve/pull/4456, first released in Delve v1.28.0.
+	DelveVersion = "v1.28.0"
 	// delveModule is the Go module of Delve.
 	delveModule = "github.com/go-delve/delve"
 )
