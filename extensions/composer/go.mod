@@ -9,12 +9,12 @@ go 1.27.5
 
 require (
 	github.com/beevik/etree v1.8.1
-	github.com/cedar-policy/cedar-go v1.9.4
+	github.com/cedar-policy/cedar-go v1.9.5
 	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.9.0
 	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.32.0
 	github.com/corazawaf/coraza-coreruleset/lts/v4 v4.25.3
 	github.com/corazawaf/coraza/v3 v3.9.0
-	github.com/crewjam/saml v0.6.3
+	github.com/crewjam/saml v0.6.5
 	github.com/docker/cli v29.10.2+incompatible
 	// The SDK is at the Envoy v1.39.0 release commit, so minEnvoyVersion in manifest.yaml must be at least 1.39.0.
 	github.com/envoyproxy/envoy/source/extensions/dynamic_modules v0.0.0-20260714211746-8eea3285d6bd
@@ -22,7 +22,7 @@ require (
 	github.com/goccy/go-yaml v1.19.2
 	github.com/google/go-containerregistry v0.22.1
 	github.com/jcchavezs/mergefs v0.1.1
-	github.com/lestrrat-go/jwx/v3 v3.5.1
+	github.com/lestrrat-go/jwx/v3 v3.5.2
 	github.com/open-policy-agent/opa v1.23.3
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/stretchr/testify v1.12.1
@@ -34,6 +34,7 @@ require (
 )
 
 require (
+	code.dny.dev/ssrf v0.3.0 // indirect
 	github.com/agnivade/levenshtein v1.2.2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/corazawaf/libinjection-go v0.3.7 // indirect
@@ -77,7 +78,7 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	go.yaml.in/yaml/v4 v4.0.0 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
