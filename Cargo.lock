@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "dns-gateway"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "dashmap",
  "envoy-proxy-dynamic-modules-rust-sdk 0.1.0 (git+https://github.com/envoyproxy/envoy?rev=f1dd21b16c244bda00edfb5ffce577e12d0d2ec2)",
@@ -2088,7 +2088,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "switchyard"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "envoy-proxy-dynamic-modules-rust-sdk 0.1.0 (git+https://github.com/envoyproxy/envoy?rev=b579d07d3ad7ee11d32b105e91a5a39ad24718d7)",
  "futures",
