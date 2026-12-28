@@ -35,52 +35,121 @@ func ParseChatRequest(body []byte) (userParts []string, err error) {
 	return userParts, nil
 }
 
-// ReplaceUserPrompts replaces user messages in the CreateChatCompletionRequest
-// represented in the provided bodyBytes with the provided list of messages
+// ReplaceUserPrompts replaces the text of the user messages in the chat completions request
+// represented in the provided requestBytes with the provided list of messages. Everything else in
+// the request is kept as received, including the fields CreateChatCompletionRequest does not model.
 func ReplaceUserPrompts(requestBytes []byte, messages []string) ([]byte, error) {
-	var req CreateChatCompletionRequest
+	var req struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
 	if err := json.Unmarshal(requestBytes, &req); err != nil {
 		return nil, err
 	}
+	reqMessages := req.Messages
 
 	userMessageIndex := 0
-	var m []ChatCompletionRequestMessage
-	for _, msg := range req.Messages {
-		if userMessageIndex == len(messages) {
-			return nil, fmt.Errorf("there are more messages thand found in the request")
+	for i, raw := range reqMessages {
+		var msg ChatCompletionRequestMessage
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			return nil, fmt.Errorf("unmarshal message: %w", err)
 		}
 		// We're only dealing with user messages
 		if msg.Role != "user" {
 			continue
 		}
-
-		var rm json.RawMessage
-		if isString(msg.Content) {
-			rm = []byte(fmt.Sprintf("%q", messages[userMessageIndex])) //nolint:gosec
+		if userMessageIndex == len(messages) {
+			return nil, fmt.Errorf("there are more user messages in the request than replacements")
 		}
-		if isText(msg.Content) {
-			c := contentPart{
-				Type: "text",
-				Text: messages[userMessageIndex], //nolint:gosec
-			}
-			b, err := json.Marshal(c)
-			if err != nil {
-				return nil, fmt.Errorf("marshal content: %w", err)
-			}
-			rm = b
-		}
-		msg.Content = rm
-		m = append(m, msg)
+		text := messages[userMessageIndex] //nolint:gosec
 		userMessageIndex++
-	}
-	req.Messages = m
+		if text == extractContent(msg.Content) {
+			// The guardrails did not change this message, so keep it as received.
+			continue
+		}
 
-	b, err := json.Marshal(req)
+		var (
+			content json.RawMessage
+			err     error
+		)
+		switch {
+		case isString(msg.Content):
+			content, err = json.Marshal(text)
+		case isText(msg.Content):
+			content, err = replaceTextParts(msg.Content, text)
+		default:
+			// ParseChatRequest found no text in this message, so there is nothing to replace.
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("replace content: %w", err)
+		}
+		if reqMessages[i], err = setField(raw, "content", content); err != nil {
+			return nil, fmt.Errorf("replace message: %w", err)
+		}
+	}
+
+	b, err := json.Marshal(reqMessages)
+	if err != nil {
+		return nil, fmt.Errorf("marshal messages: %w", err)
+	}
+
+	b, err = setField(requestBytes, "messages", b)
 	if err != nil {
 		return nil, fmt.Errorf("marshal req with replaced texts: %w", err)
 	}
 
 	return b, nil
+}
+
+// replaceTextParts replaces the text of a content array and keeps its other parts, such as images.
+// ParseChatRequest joins all the text parts into a single prompt, so the replacement goes in the
+// first text part and the remaining text parts are removed.
+func replaceTextParts(content json.RawMessage, text string) (json.RawMessage, error) {
+	var parts []json.RawMessage
+	if err := json.Unmarshal(content, &parts); err != nil {
+		return nil, err
+	}
+	newText, err := json.Marshal(text)
+	if err != nil {
+		return nil, err
+	}
+
+	replaced := false
+	newParts := make([]json.RawMessage, 0, len(parts))
+	for _, raw := range parts {
+		var part contentPart
+		if err = json.Unmarshal(raw, &part); err != nil {
+			return nil, err
+		}
+		if part.Type == "text" {
+			if replaced {
+				continue
+			}
+			if raw, err = setField(raw, "text", newText); err != nil {
+				return nil, err
+			}
+			replaced = true
+		}
+		newParts = append(newParts, raw)
+	}
+	return json.Marshal(newParts)
+}
+
+// setField sets a field of a JSON object and keeps the other ones as they are.
+func setField(object json.RawMessage, name string, value json.RawMessage) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(object, &fields); err != nil {
+		return nil, err
+	}
+	// encoding/json ignores the case of the field names, so the text may have been read from "Content".
+	// Remove that field too, or the original text would stay in the request.
+	for k := range fields {
+		if strings.EqualFold(k, name) {
+			delete(fields, k)
+		}
+	}
+	fields[name] = value
+	return json.Marshal(fields)
 }
 
 // isText returns true if the privded Content is of type "text" or false otherwise
