@@ -34,7 +34,7 @@
   },
   {
     "name": "dns-gateway",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "extensionSet": true,
     "categories": [
       "Network",
