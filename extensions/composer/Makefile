@@ -90,7 +90,7 @@ format:
 	@$(GO_TOOL) license-eye -c $(ROOT)/.licenserc.yaml header fix
 
 .PHONY: lint
-lint:
+lint: check-validation-buildtags
 	@$(MAKE) -C "$(FFI_LINTER_DIR)" check
 	@echo "golangci-lint => ./..."
 	@go_flags="$$(go env GOFLAGS)" || exit $$?; \
@@ -98,7 +98,7 @@ lint:
 		$(GO_TOOL) golangci-lint run --enable=ffideadcode --build-tags="$(LINT_BUILD_TAGS)" ./...
 
 .PHONY: test
-test:
+test: test-validation-buildtags
 	@echo "Running tests..."
 	@go test $(COMPOSER_BUILD_TAG) $(GO_TEST_ARGS) ./...
 
@@ -265,4 +265,29 @@ build_plugins: ## Build all plugins locally
 install_plugins: ## Install all plugins locally
 	@for dir in $(PLUGIN_CLEAN_DIRS); do \
 		$(MAKE) -f Makefile.plugin install EXTENSION_PATH=$$dir; \
+	done
+
+# Generate and verify standalone validation build constraints.
+.PHONY: generate-validation-buildtags check-validation-buildtags test-validation-buildtags
+generate-validation-buildtags:
+	go generate ./waf/coraza
+
+check-validation-buildtags:
+	cd waf/coraza && go run ./internal/genbuildtags -check
+
+# The normal test target exercises the correctly tagged build.
+# Exercise missing tags separately without running unrelated runtime tests.
+test-validation-buildtags:
+	@set -e; \
+	required=$$($(MAKE) -s --no-print-directory -f waf/coraza/internal/genbuildtags/Makefile print-build-tags); \
+	test -n "$$required"; \
+	GOFLAGS="" BOE_VALIDATION_TEST_MODE=missing go test -count=1 ./waf -run '^TestValidationBuildTags$$' -v; \
+	tags=$$(printf '%s\n' "$$required" | tr ',' ' '); \
+	for omitted in $$tags; do \
+		remaining=""; \
+		for tag in $$tags; do \
+			if [ "$$tag" != "$$omitted" ]; then remaining="$${remaining:+$$remaining,}$$tag"; fi; \
+		done; \
+		echo "Testing without $$omitted"; \
+		GOFLAGS="" BOE_VALIDATION_TEST_MODE=missing go test -count=1 -tags "$$remaining" ./waf -run '^TestValidationBuildTags$$' -v; \
 	done

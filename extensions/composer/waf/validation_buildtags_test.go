@@ -3,21 +3,19 @@
 // The full text of the Apache license is available in the LICENSE file at
 // the root of the repo.
 
-//go:build coraza.rule.case_sensitive_args_keys && coraza.rule.no_regex_multiline && coraza.rule.mandatory_rule_id_check
-
 package waf_test
 
 import (
-	"errors"
+	"os"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/tetratelabs/built-on-envoy/extensions/composer/waf"
 	"github.com/tetratelabs/built-on-envoy/extensions/composer/waf/coraza"
 )
 
-// TestValidationRequiredBuildTags verifies that standalone
-// validation can proceed when all required build tags are present.
-func TestValidationRequiredBuildTags(t *testing.T) {
+func TestValidationBuildTags(t *testing.T) {
 	config := []byte(`{
 		"directives": [
 			"SecRuleEngine On",
@@ -25,19 +23,40 @@ func TestValidationRequiredBuildTags(t *testing.T) {
 		]
 	}`)
 
-	if err := waf.ValidateConfig(
+	err := waf.ValidateConfig(
 		config,
 		waf.ValidationOptions{},
-	); err != nil {
-		t.Fatalf("expected valid configuration: %v", err)
+	)
+
+	// The missing-tag test matrix explicitly requests
+	// this mode. Normal Composer tests require validation
+	// to succeed.
+	if os.Getenv("BOE_VALIDATION_TEST_MODE") == "missing" {
+		require.ErrorIs(
+			t,
+			err,
+			coraza.ErrValidationBuildTags,
+		)
+
+		// The lower-level standalone API must also
+		// enforce the build-tag requirements.
+		require.ErrorIs(
+			t,
+			coraza.ValidateConfig(
+				coraza.Config{
+					Directives: "SecRuleEngine On",
+				},
+				nil,
+			),
+			coraza.ErrValidationBuildTags,
+		)
+
+		return
 	}
+
+	require.NoError(t, err)
 }
 
-// TestValidationMissingRuleID covers the configuration-loading
-// difference identified during review of PR #798.
-//
-// Composer requires rule IDs, so standalone validation must
-// reject the same rule when built with Composer's build tags.
 func TestValidationMissingRuleID(t *testing.T) {
 	config := []byte(`{
 		"directives": [
@@ -51,15 +70,5 @@ func TestValidationMissingRuleID(t *testing.T) {
 		waf.ValidationOptions{},
 	)
 
-	if err == nil {
-		t.Fatal("expected rule without an ID to be rejected")
-	}
-
-	// Confirm that compilation was attempted and that the
-	// failure was not caused by missing build tags.
-	if errors.Is(err, coraza.ErrValidationBuildTags) {
-		t.Fatalf("unexpected build configuration error: %v", err)
-	}
-
-	t.Logf("Rule rejected: %v", err)
+	require.ErrorContains(t, err, "rule id is missing")
 }
