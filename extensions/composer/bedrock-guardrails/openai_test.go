@@ -460,6 +460,18 @@ func TestReplaceUserPrompts_FewerReplacementsThanUserMessages(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestReplaceUserPrompts_MoreReplacementsThanUserMessages(t *testing.T) {
+	body := []byte(`{
+		"messages": [
+			{"role": "user", "content": "First"}
+		],
+		"model": "gpt-4o"
+	}`)
+
+	_, err := ReplaceUserPrompts(body, []string{"First replacement", "Extra replacement"})
+	require.Error(t, err)
+}
+
 func TestReplaceUserPrompts_PreservesModelField(t *testing.T) {
 	body := []byte(`{
 		"messages": [
@@ -519,5 +531,31 @@ func TestReplaceUserPrompts_InvalidJSON(t *testing.T) {
 
 func TestReplaceUserPrompts_EmptyBody(t *testing.T) {
 	_, err := ReplaceUserPrompts([]byte(``), []string{"x"})
+	require.Error(t, err)
+}
+
+func TestReplaceUserPrompts_InvalidMessage(t *testing.T) {
+	_, err := ReplaceUserPrompts([]byte(`{"messages": ["bad"], "model": "gpt-4o"}`), []string{"x"})
+	require.Error(t, err)
+}
+
+func TestReplaceUserPrompts_MessageWithoutContentWithNonEmptyReplacement(t *testing.T) {
+	body := []byte(`{"messages": [{"role": "user"}], "model": "gpt-4o"}`)
+
+	result, err := ReplaceUserPrompts(body, []string{"Replacement"})
+	require.NoError(t, err)
+	require.JSONEq(t, string(body), string(result))
+}
+
+func TestReplaceTextParts_InvalidJSON(t *testing.T) {
+	_, err := replaceTextParts(json.RawMessage(`"not-an-array"`), "x")
+	require.Error(t, err)
+
+	_, err = replaceTextParts(json.RawMessage(`["not-an-object"]`), "x")
+	require.Error(t, err)
+}
+
+func TestSetField_NonObjectJSON(t *testing.T) {
+	_, err := setField(json.RawMessage(`["not-an-object"]`), "content", json.RawMessage(`"x"`))
 	require.Error(t, err)
 }

@@ -88,6 +88,10 @@ func ReplaceUserPrompts(requestBytes []byte, messages []string) ([]byte, error) 
 		}
 	}
 
+	if userMessageIndex != len(messages) {
+		return nil, fmt.Errorf("guardrail returned %d outputs for %d user messages", len(messages), userMessageIndex)
+	}
+
 	b, err := json.Marshal(reqMessages)
 	if err != nil {
 		return nil, fmt.Errorf("marshal messages: %w", err)
