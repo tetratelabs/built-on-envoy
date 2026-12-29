@@ -345,6 +345,129 @@ func blockedPIIResponse(guardrailID, guardrailVersion string) []byte {
 	return b
 }
 
+// blockedRegexResponse returns a guardrail response blocked by a sensitive information regex.
+func blockedRegexResponse(guardrailID, guardrailVersion string) []byte {
+	resp := map[string]any{
+		"action":  "GUARDRAIL_INTERVENED",
+		"outputs": []any{},
+		"assessments": []any{
+			map[string]any{
+				"appliedGuardrailDetails": map[string]any{
+					"guardrailId":      guardrailID,
+					"guardrailVersion": guardrailVersion,
+				},
+				"contentPolicy": map[string]any{"filters": []any{}},
+				"topicPolicy":   map[string]any{"topics": []any{}},
+				"sensitiveInformationPolicy": map[string]any{
+					"piiEntities": []any{},
+					"regexes": []any{
+						map[string]any{
+							"name":   "account-id",
+							"match":  "ACCT-1234",
+							"regex":  "ACCT-[0-9]{4}",
+							"action": "BLOCKED",
+						},
+					},
+				},
+			},
+		},
+	}
+	b, _ := json.Marshal(resp)
+	return b
+}
+
+// blockedCustomWordsResponse returns a guardrail response blocked by word policy customWords.
+func blockedCustomWordsResponse(guardrailID, guardrailVersion string) []byte {
+	resp := map[string]any{
+		"action":  "GUARDRAIL_INTERVENED",
+		"outputs": []any{},
+		"assessments": []any{
+			map[string]any{
+				"appliedGuardrailDetails": map[string]any{
+					"guardrailId":      guardrailID,
+					"guardrailVersion": guardrailVersion,
+				},
+				"contentPolicy":              map[string]any{"filters": []any{}},
+				"topicPolicy":                map[string]any{"topics": []any{}},
+				"sensitiveInformationPolicy": map[string]any{"piiEntities": []any{}},
+				"wordPolicy": map[string]any{
+					"customWords": []any{
+						map[string]any{
+							"match":  "forbidden-term",
+							"action": "BLOCKED",
+						},
+					},
+				},
+			},
+		},
+	}
+	b, _ := json.Marshal(resp)
+	return b
+}
+
+// blockedManagedWordListsResponse returns a guardrail response blocked by word policy managedWordLists.
+func blockedManagedWordListsResponse(guardrailID, guardrailVersion string) []byte {
+	resp := map[string]any{
+		"action":  "GUARDRAIL_INTERVENED",
+		"outputs": []any{},
+		"assessments": []any{
+			map[string]any{
+				"appliedGuardrailDetails": map[string]any{
+					"guardrailId":      guardrailID,
+					"guardrailVersion": guardrailVersion,
+				},
+				"contentPolicy":              map[string]any{"filters": []any{}},
+				"topicPolicy":                map[string]any{"topics": []any{}},
+				"sensitiveInformationPolicy": map[string]any{"piiEntities": []any{}},
+				"wordPolicy": map[string]any{
+					"managedWordLists": []any{
+						map[string]any{
+							"match":  "profane-word",
+							"type":   "PROFANITY",
+							"action": "BLOCKED",
+						},
+					},
+				},
+			},
+		},
+	}
+	b, _ := json.Marshal(resp)
+	return b
+}
+
+// anonymizedRegexResponse returns a guardrail response that masked content via regex (not blocked).
+func anonymizedRegexResponse(guardrailID, guardrailVersion, maskedText string) []byte {
+	resp := map[string]any{
+		"action": "GUARDRAIL_INTERVENED",
+		"outputs": []any{
+			map[string]any{"text": maskedText},
+		},
+		"assessments": []any{
+			map[string]any{
+				"appliedGuardrailDetails": map[string]any{
+					"guardrailId":      guardrailID,
+					"guardrailVersion": guardrailVersion,
+				},
+				"contentPolicy": map[string]any{"filters": []any{}},
+				"topicPolicy":   map[string]any{"topics": []any{}},
+				"sensitiveInformationPolicy": map[string]any{
+					"piiEntities": []any{},
+					"regexes": []any{
+						map[string]any{
+							"name":   "account-id",
+							"match":  "ACCT-1234",
+							"regex":  "ACCT-[0-9]{4}",
+							"action": "ANONYMIZED",
+						},
+					},
+				},
+			},
+		},
+	}
+	b, _ := json.Marshal(resp)
+	return b
+}
+
 // maskedOutputResponse returns a guardrail response that masked content (not blocked).
 func maskedOutputResponse(guardrailID, guardrailVersion, maskedText string) []byte {
 	resp := map[string]any{
@@ -507,6 +630,110 @@ func TestOnHttpCalloutDone_BlockedByPIIPolicy(t *testing.T) {
 		[][2]shared.UnsafeEnvoyBuffer{{pkg.UnsafeBufferFromBytes([]byte(":status")), pkg.UnsafeBufferFromBytes([]byte("200"))}},
 		[]shared.UnsafeEnvoyBuffer{pkg.UnsafeBufferFromBytes(blockedPIIResponse("g1", "1"))},
 	)
+}
+
+func TestOnHttpCalloutDone_BlockedByRegexPolicy(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockHandle := mocks.NewMockHttpFilterHandle(ctrl)
+	mockHandle.EXPECT().Log(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+	mockHandle.EXPECT().SendLocalResponse(uint32(http.StatusBadRequest), gomock.Any(), gomock.Any(), "").Times(1)
+
+	a := &applyGuardrailCallback{
+		handle: mockHandle,
+		body:   []byte(`{"messages":[{"role":"user","content":"my account is ACCT-1234"}],"model":"gpt-4"}`),
+		cfg: &bedrockGuardrailsConfig{
+			BedrockGuardrails: []bedrockGuardrail{{Identifier: "g1", Version: "1"}},
+		},
+	}
+
+	a.OnHttpCalloutDone(1, shared.HttpCalloutSuccess,
+		[][2]shared.UnsafeEnvoyBuffer{{pkg.UnsafeBufferFromBytes([]byte(":status")), pkg.UnsafeBufferFromBytes([]byte("200"))}},
+		[]shared.UnsafeEnvoyBuffer{pkg.UnsafeBufferFromBytes(blockedRegexResponse("g1", "1"))},
+	)
+}
+
+func TestOnHttpCalloutDone_BlockedByCustomWordsPolicy(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockHandle := mocks.NewMockHttpFilterHandle(ctrl)
+	mockHandle.EXPECT().Log(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+	mockHandle.EXPECT().SendLocalResponse(uint32(http.StatusBadRequest), gomock.Any(), gomock.Any(), "").Times(1)
+
+	a := &applyGuardrailCallback{
+		handle: mockHandle,
+		body:   []byte(`{"messages":[{"role":"user","content":"contains forbidden-term"}],"model":"gpt-4"}`),
+		cfg: &bedrockGuardrailsConfig{
+			BedrockGuardrails: []bedrockGuardrail{{Identifier: "g1", Version: "1"}},
+		},
+	}
+
+	a.OnHttpCalloutDone(1, shared.HttpCalloutSuccess,
+		[][2]shared.UnsafeEnvoyBuffer{{pkg.UnsafeBufferFromBytes([]byte(":status")), pkg.UnsafeBufferFromBytes([]byte("200"))}},
+		[]shared.UnsafeEnvoyBuffer{pkg.UnsafeBufferFromBytes(blockedCustomWordsResponse("g1", "1"))},
+	)
+}
+
+func TestOnHttpCalloutDone_BlockedByManagedWordListsPolicy(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockHandle := mocks.NewMockHttpFilterHandle(ctrl)
+	mockHandle.EXPECT().Log(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+	mockHandle.EXPECT().SendLocalResponse(uint32(http.StatusBadRequest), gomock.Any(), gomock.Any(), "").Times(1)
+
+	a := &applyGuardrailCallback{
+		handle: mockHandle,
+		body:   []byte(`{"messages":[{"role":"user","content":"contains profane-word"}],"model":"gpt-4"}`),
+		cfg: &bedrockGuardrailsConfig{
+			BedrockGuardrails: []bedrockGuardrail{{Identifier: "g1", Version: "1"}},
+		},
+	}
+
+	a.OnHttpCalloutDone(1, shared.HttpCalloutSuccess,
+		[][2]shared.UnsafeEnvoyBuffer{{pkg.UnsafeBufferFromBytes([]byte(":status")), pkg.UnsafeBufferFromBytes([]byte("200"))}},
+		[]shared.UnsafeEnvoyBuffer{pkg.UnsafeBufferFromBytes(blockedManagedWordListsResponse("g1", "1"))},
+	)
+}
+
+func TestOnHttpCalloutDone_RegexAnonymizedNotBlocked(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	originalBody := []byte(`{"messages":[{"role":"user","content":"my account is ACCT-1234"}],"model":"gpt-4"}`)
+	maskedText := "my account is {account-id}"
+	respBody := anonymizedRegexResponse("g1", "1", maskedText)
+
+	mockHandle := mocks.NewMockHttpFilterHandle(ctrl)
+	mockHandle.EXPECT().Log(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+
+	fakeBuffer := fake.NewFakeBodyBuffer([]byte{})
+	mockHandle.EXPECT().BufferedRequestBody().Return(fakeBuffer).Times(1)
+	mockHandle.EXPECT().ContinueRequest().Times(1)
+
+	a := &applyGuardrailCallback{
+		handle: mockHandle,
+		body:   originalBody,
+		cfg: &bedrockGuardrailsConfig{
+			Cluster:           "bedrock-cluster",
+			BedrockGuardrails: []bedrockGuardrail{{Identifier: "g1", Version: "1"}},
+		},
+	}
+
+	a.OnHttpCalloutDone(1, shared.HttpCalloutSuccess,
+		[][2]shared.UnsafeEnvoyBuffer{{pkg.UnsafeBufferFromBytes([]byte(":status")), pkg.UnsafeBufferFromBytes([]byte("200"))}},
+		[]shared.UnsafeEnvoyBuffer{pkg.UnsafeBufferFromBytes(respBody)},
+	)
+
+	require.NotEmpty(t, fakeBuffer.Body)
+	var req CreateChatCompletionRequest
+	require.NoError(t, json.Unmarshal(fakeBuffer.Body, &req))
+	require.Len(t, req.Messages, 1)
+	var content string
+	require.NoError(t, json.Unmarshal(req.Messages[0].Content, &content))
+	require.Equal(t, maskedText, content)
 }
 
 func TestOnHttpCalloutDone_MaskedLastGuardrail(t *testing.T) {

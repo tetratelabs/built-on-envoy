@@ -89,7 +89,23 @@ type ApplyGuardrailResponse struct {
 				Match  string `json:"match"`
 				Action string `json:"action"`
 			} `json:"piiEntities"`
-			Regexes []any `json:"regexes"`
+			Regexes []struct {
+				Name   string `json:"name"`
+				Match  string `json:"match"`
+				Regex  string `json:"regex"`
+				Action string `json:"action"`
+			} `json:"regexes"`
 		} `json:"sensitiveInformationPolicy"`
+		WordPolicy struct {
+			CustomWords []struct {
+				Match  string `json:"match"`
+				Action string `json:"action"`
+			} `json:"customWords"`
+			ManagedWordLists []struct {
+				Match  string `json:"match"`
+				Type   string `json:"type"`
+				Action string `json:"action"`
+			} `json:"managedWordLists"`
+		} `json:"wordPolicy"`
 	} `json:"assessments"`
 }

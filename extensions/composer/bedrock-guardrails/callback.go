@@ -84,34 +84,9 @@ func (a *applyGuardrailCallback) OnHttpCalloutDone(_ uint64, result shared.HttpC
 	a.handle.Log(shared.LogLevelDebug, "bedrock-guardrails: got response back: %+v", resp)
 
 	// Guardrail took action, figure out if request is blocked and build the list of messages to replace, if any
-	if resp.Action == "GUARDRAIL_INTERVENED" {
-		if !blocked {
-			// Avoid parsing more assesements if we are already blocked
-			for i := range resp.Assessments {
-				assesment := &resp.Assessments[i]
-				for _, f := range assesment.ContentPolicy.Filters {
-					if f.Action == "BLOCKED" {
-						a.handle.Log(shared.LogLevelDebug, "bedrock-guardrails: request has been blocked")
-						blocked = true
-						break
-					}
-				}
-				for _, topic := range assesment.TopicPolicy.Topics {
-					if topic.Action == "BLOCKED" {
-						a.handle.Log(shared.LogLevelDebug, "bedrock-guardrails: request has been blocked")
-						blocked = true
-						break
-					}
-				}
-				for _, p := range assesment.SensitiveInformationPolicy.PiiEntities {
-					if p.Action == "BLOCKED" {
-						a.handle.Log(shared.LogLevelDebug, "bedrock-guardrails: request has been blocked")
-						blocked = true
-						break
-					}
-				}
-			}
-		}
+	if resp.Action == "GUARDRAIL_INTERVENED" && isBlocked(resp) {
+		a.handle.Log(shared.LogLevelDebug, "bedrock-guardrails: request has been blocked")
+		blocked = true
 	}
 	if len(resp.Outputs) > 0 {
 		for _, output := range resp.Outputs {
@@ -201,6 +176,44 @@ func (a *applyGuardrailCallback) OnHttpCalloutDone(_ uint64, result shared.HttpC
 	// Clear body, set new one
 	a.handle.BufferedRequestBody().Append(newBody)
 	a.handle.ContinueRequest()
+}
+
+// isBlocked reports whether any policy in the guardrail assessments blocked the request.
+func isBlocked(resp *ApplyGuardrailResponse) bool {
+	for i := range resp.Assessments {
+		assessment := &resp.Assessments[i]
+		for _, f := range assessment.ContentPolicy.Filters {
+			if f.Action == "BLOCKED" {
+				return true
+			}
+		}
+		for _, topic := range assessment.TopicPolicy.Topics {
+			if topic.Action == "BLOCKED" {
+				return true
+			}
+		}
+		for _, p := range assessment.SensitiveInformationPolicy.PiiEntities {
+			if p.Action == "BLOCKED" {
+				return true
+			}
+		}
+		for _, r := range assessment.SensitiveInformationPolicy.Regexes {
+			if r.Action == "BLOCKED" {
+				return true
+			}
+		}
+		for _, w := range assessment.WordPolicy.CustomWords {
+			if w.Action == "BLOCKED" {
+				return true
+			}
+		}
+		for _, w := range assessment.WordPolicy.ManagedWordLists {
+			if w.Action == "BLOCKED" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // joinBody returns the body as a single byte slice, avoiding to call bytes.Join
