@@ -227,10 +227,7 @@ func TestReplaceUserPrompts_ArrayContent_SingleUserMessage(t *testing.T) {
 	require.Len(t, req.Messages, 1)
 	require.Equal(t, "user", req.Messages[0].Role)
 
-	var part contentPart
-	require.NoError(t, json.Unmarshal(req.Messages[0].Content, &part))
-	require.Equal(t, "text", part.Type)
-	require.Equal(t, "Replacement text", part.Text)
+	require.JSONEq(t, `[{"type": "text", "text": "Replacement text"}]`, string(req.Messages[0].Content))
 }
 
 func TestReplaceUserPrompts_ArrayContent_MultipleUserMessages(t *testing.T) {
@@ -249,13 +246,8 @@ func TestReplaceUserPrompts_ArrayContent_MultipleUserMessages(t *testing.T) {
 	require.NoError(t, json.Unmarshal(result, &req))
 	require.Len(t, req.Messages, 2)
 
-	var part0 contentPart
-	require.NoError(t, json.Unmarshal(req.Messages[0].Content, &part0))
-	require.Equal(t, "First replacement", part0.Text)
-
-	var part1 contentPart
-	require.NoError(t, json.Unmarshal(req.Messages[1].Content, &part1))
-	require.Equal(t, "Second replacement", part1.Text)
+	require.JSONEq(t, `[{"type": "text", "text": "First replacement"}]`, string(req.Messages[0].Content))
+	require.JSONEq(t, `[{"type": "text", "text": "Second replacement"}]`, string(req.Messages[1].Content))
 }
 
 func TestReplaceUserPrompts_PreservesNonUserMessages(t *testing.T) {
@@ -263,29 +255,221 @@ func TestReplaceUserPrompts_PreservesNonUserMessages(t *testing.T) {
 		"messages": [
 			{"role": "system", "content": "You are a helpful assistant."},
 			{"role": "user", "content": [{"type": "text", "text": "Original"}]},
-			{"role": "assistant", "content": "Sure!"},
-			{"role": "user", "content": [{"type": "text", "text": "Follow-up"}]}
+			{"role": "assistant", "content": null, "refusal": null, "tool_calls": [
+				{"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": "{}"}}
+			]},
+			{"role": "tool", "tool_call_id": "call_1", "content": "42"},
+			{"role": "user", "name": "bob", "content": "Follow-up"}
 		],
 		"model": "gpt-4o"
 	}`)
 
 	result, err := ReplaceUserPrompts(body, []string{"Replacement 1", "Replacement 2"})
 	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"messages": [
+			{"role": "system", "content": "You are a helpful assistant."},
+			{"role": "user", "content": [{"type": "text", "text": "Replacement 1"}]},
+			{"role": "assistant", "content": null, "refusal": null, "tool_calls": [
+				{"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": "{}"}}
+			]},
+			{"role": "tool", "tool_call_id": "call_1", "content": "42"},
+			{"role": "user", "name": "bob", "content": "Replacement 2"}
+		],
+		"model": "gpt-4o"
+	}`, string(result))
+}
 
-	var req CreateChatCompletionRequest
-	require.NoError(t, json.Unmarshal(result, &req))
-	// The implementation only retains user messages in the output.
-	require.Len(t, req.Messages, 2)
+func TestReplaceUserPrompts_NonUserMessageAfterLastUserMessage(t *testing.T) {
+	body := []byte(`{
+		"messages": [
+			{"role": "user", "content": "Original"},
+			{"role": "assistant", "content": "Sure!"}
+		],
+		"model": "gpt-4o"
+	}`)
 
-	var part0 contentPart
-	require.NoError(t, json.Unmarshal(req.Messages[0].Content, &part0))
-	require.Equal(t, "user", req.Messages[0].Role)
-	require.Equal(t, "Replacement 1", part0.Text)
+	result, err := ReplaceUserPrompts(body, []string{"Replacement"})
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"messages": [
+			{"role": "user", "content": "Replacement"},
+			{"role": "assistant", "content": "Sure!"}
+		],
+		"model": "gpt-4o"
+	}`, string(result))
+}
 
-	var part1 contentPart
-	require.NoError(t, json.Unmarshal(req.Messages[1].Content, &part1))
-	require.Equal(t, "user", req.Messages[1].Role)
-	require.Equal(t, "Replacement 2", part1.Text)
+func TestReplaceUserPrompts_ArrayContent_PreservesNonTextParts(t *testing.T) {
+	body := []byte(`{
+		"messages": [
+			{"role": "user", "content": [
+				{"type": "text", "text": "First part"},
+				{"type": "image_url", "image_url": {"url": "https://example.com/image.jpg"}},
+				{"type": "text", "text": "Second part"}
+			]},
+			{"role": "user", "content": [
+				{"type": "image_url", "image_url": {"url": "https://example.com/other.jpg"}}
+			]}
+		],
+		"model": "gpt-4o"
+	}`)
+
+	// The text parts of a message are sent to the guardrail as a single text.
+	result, err := ReplaceUserPrompts(body, []string{"First part\nMasked part", ""})
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"messages": [
+			{"role": "user", "content": [
+				{"type": "text", "text": "First part\nMasked part"},
+				{"type": "image_url", "image_url": {"url": "https://example.com/image.jpg"}}
+			]},
+			{"role": "user", "content": [
+				{"type": "image_url", "image_url": {"url": "https://example.com/other.jpg"}}
+			]}
+		],
+		"model": "gpt-4o"
+	}`, string(result))
+}
+
+func TestReplaceUserPrompts_KeepsUnchangedMessages(t *testing.T) {
+	body := []byte(`{
+		"messages": [
+			{"role": "user", "content": [
+				{"type": "text", "text": "Image A:"},
+				{"type": "image_url", "image_url": {"url": "https://example.com/a.jpg"}},
+				{"type": "text", "text": "Image B:", "cache_control": {"type": "ephemeral"}},
+				{"type": "image_url", "image_url": {"url": "https://example.com/b.jpg"}}
+			]},
+			{"role": "user", "content": "My email is user@example.com"}
+		],
+		"model": "gpt-4o"
+	}`)
+
+	result, err := ReplaceUserPrompts(body, []string{"Image A:\nImage B:", "My email is {EMAIL}"})
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"messages": [
+			{"role": "user", "content": [
+				{"type": "text", "text": "Image A:"},
+				{"type": "image_url", "image_url": {"url": "https://example.com/a.jpg"}},
+				{"type": "text", "text": "Image B:", "cache_control": {"type": "ephemeral"}},
+				{"type": "image_url", "image_url": {"url": "https://example.com/b.jpg"}}
+			]},
+			{"role": "user", "content": "My email is {EMAIL}"}
+		],
+		"model": "gpt-4o"
+	}`, string(result))
+}
+
+func TestReplaceUserPrompts_ResultIsReadableByNextGuardrail(t *testing.T) {
+	body := []byte(`{
+		"messages": [
+			{"role": "user", "content": [{"type": "text", "text": "Original"}]},
+			{"role": "user", "content": "Follow-up"}
+		],
+		"model": "gpt-4o"
+	}`)
+	replacements := []string{"Replacement 1", "Replacement 2"}
+
+	result, err := ReplaceUserPrompts(body, replacements)
+	require.NoError(t, err)
+
+	userPrompts, err := ParseChatRequest(result)
+	require.NoError(t, err)
+	require.Equal(t, replacements, userPrompts)
+}
+
+func TestReplaceUserPrompts_PreservesUnmodeledFields(t *testing.T) {
+	body := []byte(`{
+		"messages": [{"role": "user", "content": "Original"}],
+		"model": "gpt-4o",
+		"temperature": 0.2,
+		"top_p": 0.9,
+		"metadata": {"team": "a"}
+	}`)
+
+	result, err := ReplaceUserPrompts(body, []string{"Replacement"})
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"messages": [{"role": "user", "content": "Replacement"}],
+		"model": "gpt-4o",
+		"temperature": 0.2,
+		"top_p": 0.9,
+		"metadata": {"team": "a"}
+	}`, string(result))
+}
+
+func TestReplaceUserPrompts_FieldNamesInOtherCase(t *testing.T) {
+	// ParseChatRequest reads these fields too, so the original text must not stay in the request.
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "messages",
+			body: `{"Messages": [{"role": "user", "content": "mail user@example.com"}], "model": "gpt-4o"}`,
+			want: `{"messages": [{"role": "user", "content": "mail {EMAIL}"}], "model": "gpt-4o"}`,
+		},
+		{
+			name: "content",
+			body: `{"messages": [{"role": "user", "Content": "mail user@example.com"}], "model": "gpt-4o"}`,
+			want: `{"messages": [{"role": "user", "content": "mail {EMAIL}"}], "model": "gpt-4o"}`,
+		},
+		{
+			name: "text",
+			body: `{"messages": [{"role": "user", "content": [{"type": "text", "Text": "mail user@example.com"}]}], "model": "gpt-4o"}`,
+			want: `{"messages": [{"role": "user", "content": [{"type": "text", "text": "mail {EMAIL}"}]}], "model": "gpt-4o"}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prompts, err := ParseChatRequest([]byte(tt.body))
+			require.NoError(t, err)
+			require.Equal(t, []string{"mail user@example.com"}, prompts)
+
+			result, err := ReplaceUserPrompts([]byte(tt.body), []string{"mail {EMAIL}"})
+			require.NoError(t, err)
+			require.JSONEq(t, tt.want, string(result))
+		})
+	}
+}
+
+func TestReplaceUserPrompts_MessageWithoutContent(t *testing.T) {
+	body := []byte(`{"messages": [{"role": "user"}, {"role": "user", "content": "Original"}], "model": "gpt-4o"}`)
+
+	result, err := ReplaceUserPrompts(body, []string{"", "Replacement"})
+	require.NoError(t, err)
+	require.JSONEq(t,
+		`{"messages": [{"role": "user"}, {"role": "user", "content": "Replacement"}], "model": "gpt-4o"}`,
+		string(result))
+}
+
+func TestReplaceUserPrompts_FewerReplacementsThanUserMessages(t *testing.T) {
+	body := []byte(`{
+		"messages": [
+			{"role": "user", "content": "First"},
+			{"role": "user", "content": "Second"}
+		],
+		"model": "gpt-4o"
+	}`)
+
+	_, err := ReplaceUserPrompts(body, []string{"Replacement"})
+	require.Error(t, err)
+}
+
+func TestReplaceUserPrompts_MoreReplacementsThanUserMessages(t *testing.T) {
+	body := []byte(`{
+		"messages": [
+			{"role": "user", "content": "First"}
+		],
+		"model": "gpt-4o"
+	}`)
+
+	_, err := ReplaceUserPrompts(body, []string{"First replacement", "Extra replacement"})
+	require.Error(t, err)
 }
 
 func TestReplaceUserPrompts_PreservesModelField(t *testing.T) {
@@ -308,9 +492,6 @@ func TestReplaceUserPrompts_PreservesModelField(t *testing.T) {
 }
 
 func TestReplaceUserPrompts_NoUserMessages(t *testing.T) {
-	// The implementation checks userMessageIndex == len(messages) before
-	// filtering by role, so passing an empty replacements slice with any
-	// messages in the request triggers an error immediately.
 	body := []byte(`{
 		"messages": [
 			{"role": "system", "content": "System message"}
@@ -318,13 +499,12 @@ func TestReplaceUserPrompts_NoUserMessages(t *testing.T) {
 		"model": "gpt-4o"
 	}`)
 
-	_, err := ReplaceUserPrompts(body, []string{})
-	require.Error(t, err)
+	result, err := ReplaceUserPrompts(body, []string{})
+	require.NoError(t, err)
+	require.JSONEq(t, string(body), string(result))
 }
 
 func TestReplaceUserPrompts_StringContent_ReplacesSuccessfully(t *testing.T) {
-	// The string content path uses fmt.Sprintf("%q", ...) which produces a
-	// valid JSON string, so marshalling succeeds.
 	body := []byte(`{
 		"messages": [
 			{"role": "user", "content": "Hello, world!"}
@@ -351,5 +531,31 @@ func TestReplaceUserPrompts_InvalidJSON(t *testing.T) {
 
 func TestReplaceUserPrompts_EmptyBody(t *testing.T) {
 	_, err := ReplaceUserPrompts([]byte(``), []string{"x"})
+	require.Error(t, err)
+}
+
+func TestReplaceUserPrompts_InvalidMessage(t *testing.T) {
+	_, err := ReplaceUserPrompts([]byte(`{"messages": ["bad"], "model": "gpt-4o"}`), []string{"x"})
+	require.Error(t, err)
+}
+
+func TestReplaceUserPrompts_MessageWithoutContentWithNonEmptyReplacement(t *testing.T) {
+	body := []byte(`{"messages": [{"role": "user"}], "model": "gpt-4o"}`)
+
+	result, err := ReplaceUserPrompts(body, []string{"Replacement"})
+	require.NoError(t, err)
+	require.JSONEq(t, string(body), string(result))
+}
+
+func TestReplaceTextParts_InvalidJSON(t *testing.T) {
+	_, err := replaceTextParts(json.RawMessage(`"not-an-array"`), "x")
+	require.Error(t, err)
+
+	_, err = replaceTextParts(json.RawMessage(`["not-an-object"]`), "x")
+	require.Error(t, err)
+}
+
+func TestSetField_NonObjectJSON(t *testing.T) {
+	_, err := setField(json.RawMessage(`["not-an-object"]`), "content", json.RawMessage(`"x"`))
 	require.Error(t, err)
 }
