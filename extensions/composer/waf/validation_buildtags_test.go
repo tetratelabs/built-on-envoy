@@ -23,38 +23,25 @@ func TestValidationBuildTags(t *testing.T) {
 		]
 	}`)
 
-	err := waf.ValidateConfig(
-		config,
-		waf.ValidationOptions{},
-	)
+	require.NoError(t, waf.ValidateConfig(config, waf.ValidationOptions{}))
+}
 
-	// The missing-tag test matrix explicitly requests
-	// this mode. Normal Composer tests require validation
-	// to succeed.
-	if os.Getenv("BOE_VALIDATION_TEST_MODE") == "missing" {
-		require.ErrorIs(
-			t,
-			err,
-			coraza.ErrValidationBuildTags,
-		)
-
-		// The lower-level standalone API must also
-		// enforce the build-tag requirements.
-		require.ErrorIs(
-			t,
-			coraza.ValidateConfig(
-				coraza.Config{
-					Directives: "SecRuleEngine On",
-				},
-				nil,
-			),
-			coraza.ErrValidationBuildTags,
-		)
-
-		return
+func TestValidationBuildTagsMissing(t *testing.T) {
+	if os.Getenv("BOE_VALIDATION_TEST_MODE") != "missing" {
+		t.Skip("requires missing build tags")
 	}
 
-	require.NoError(t, err)
+	config := []byte(`{
+		"directives": [
+			"SecRuleEngine On",
+			"SecRule ARGS \"@rx x\" \"id:100001,phase:1,deny\""
+		]
+	}`)
+
+	require.ErrorIs(t, waf.ValidateConfig(config, waf.ValidationOptions{}), coraza.ErrValidationBuildTags)
+
+	err := coraza.ValidateConfig(coraza.Config{Directives: "SecRuleEngine On"}, nil)
+	require.ErrorIs(t, err, coraza.ErrValidationBuildTags)
 }
 
 func TestValidationMissingRuleID(t *testing.T) {
@@ -65,10 +52,6 @@ func TestValidationMissingRuleID(t *testing.T) {
 		]
 	}`)
 
-	err := waf.ValidateConfig(
-		config,
-		waf.ValidationOptions{},
-	)
-
+	err := waf.ValidateConfig(config, waf.ValidationOptions{})
 	require.ErrorContains(t, err, "rule id is missing")
 }

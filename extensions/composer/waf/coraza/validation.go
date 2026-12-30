@@ -13,11 +13,11 @@ import (
 	"go.uber.org/zap"
 )
 
-// ErrValidationBuildTags indicates an incorrectly built
-// standalone validator.
+//go:generate go run ./internal/genbuildtags
+
+// ErrValidationBuildTags indicates an incorrectly built standalone validator.
 var ErrValidationBuildTags = errors.New(
-	"standalone WAF validation requires the following Coraza build tags: " +
-		validationRequiredBuildTags,
+	"standalone WAF validation requires the following Coraza build tags: " + validationRequiredBuildTags,
 )
 
 // ValidateConfig builds a WAF without retaining it in the runtime cache.
@@ -41,20 +41,15 @@ func ValidateConfig(cfg Config, l *zap.Logger) error {
 
 	root := configurationFS(crs, cfg.UserFS)
 
-	// A validation-only WAF must not share a runtime
-	// WAF or its logger.
+	// A validation-only WAF must not share a runtime WAF or its logger.
 	w, err := newWAF(cfg.Directives, l, root)
 	if err != nil {
-		return fmt.Errorf(
-			"failed to create WAF from directives: %w", err,
-		)
+		return fmt.Errorf("failed to create WAF from directives: %w", err)
 	}
 
 	if closer, ok := w.(experimental.WAFCloser); ok {
 		if err := closer.Close(); err != nil {
-			return fmt.Errorf(
-				"failed to close validation WAF: %w", err,
-			)
+			return fmt.Errorf("failed to close validation WAF: %w", err)
 		}
 	}
 

@@ -23,23 +23,13 @@ func TestValidationPerRouteParity(t *testing.T) {
 		`{"directives":["SecNoSuchDirective On"]}`,
 	} {
 		t.Run(data, func(t *testing.T) {
-			_, runtimeErr := factory.CreatePerRoute(
-				[]byte(data),
-			)
-
-			validationErr := ValidateConfig(
-				[]byte(data),
-				ValidationOptions{},
-			)
+			_, runtimeErr := factory.CreatePerRoute([]byte(data))
+			validationErr := ValidateConfig([]byte(data), ValidationOptions{})
 
 			if runtimeErr == nil {
 				require.NoError(t, validationErr)
 			} else {
-				require.EqualError(
-					t,
-					validationErr,
-					runtimeErr.Error(),
-				)
+				require.EqualError(t, validationErr, runtimeErr.Error())
 			}
 		})
 	}
