@@ -75,7 +75,6 @@ func (a *applyGuardrailCallback) OnHttpCalloutDone(_ uint64, result shared.HttpC
 	)
 
 	newBody := a.body
-	blocked := false
 	var blockedPolicy string
 	var messages []string
 	if e := json.Unmarshal(fullbody, &resp); e != nil {
@@ -86,9 +85,8 @@ func (a *applyGuardrailCallback) OnHttpCalloutDone(_ uint64, result shared.HttpC
 
 	// Guardrail took action, figure out if request is blocked and build the list of messages to replace, if any
 	if resp.Action == "GUARDRAIL_INTERVENED" {
-		if policy, ok := isBlocked(resp); ok {
+		if policy := blockingPolicy(resp); policy != "" {
 			a.handle.Log(shared.LogLevelDebug, "bedrock-guardrails: request has been blocked by %s", policy)
-			blocked = true
 			blockedPolicy = policy
 		}
 	}
@@ -100,7 +98,7 @@ func (a *applyGuardrailCallback) OnHttpCalloutDone(_ uint64, result shared.HttpC
 	a.handle.Log(shared.LogLevelDebug, "bedrock-guardrails: got messages: %+v", messages)
 
 	// Request blocked by some guardrail
-	if blocked {
+	if blockedPolicy != "" {
 		a.handle.Log(shared.LogLevelInfo, "bedrock-guardrails: guardrail blocked the request (policy=%s)", blockedPolicy)
 		newBodyBytes, e := json.Marshal(map[string]any{
 			"messages": messages,
@@ -182,43 +180,43 @@ func (a *applyGuardrailCallback) OnHttpCalloutDone(_ uint64, result shared.HttpC
 	a.handle.ContinueRequest()
 }
 
-// isBlocked reports whether any policy in the guardrail assessments blocked the request,
-// returning the name of the blocking policy alongside the boolean.
-func isBlocked(resp *ApplyGuardrailResponse) (string, bool) {
+// blockingPolicy returns the name of the first policy in the guardrail
+// assessments that blocked the request, or an empty string if none did.
+func blockingPolicy(resp *ApplyGuardrailResponse) string {
 	for i := range resp.Assessments {
 		assessment := &resp.Assessments[i]
 		for _, f := range assessment.ContentPolicy.Filters {
 			if f.Action == "BLOCKED" {
-				return "contentPolicy.filters", true
+				return "contentPolicy.filters"
 			}
 		}
 		for _, topic := range assessment.TopicPolicy.Topics {
 			if topic.Action == "BLOCKED" {
-				return "topicPolicy.topics", true
+				return "topicPolicy.topics"
 			}
 		}
 		for _, p := range assessment.SensitiveInformationPolicy.PiiEntities {
 			if p.Action == "BLOCKED" {
-				return "sensitiveInformationPolicy.piiEntities", true
+				return "sensitiveInformationPolicy.piiEntities"
 			}
 		}
 		for _, r := range assessment.SensitiveInformationPolicy.Regexes {
 			if r.Action == "BLOCKED" {
-				return "sensitiveInformationPolicy.regexes", true
+				return "sensitiveInformationPolicy.regexes"
 			}
 		}
 		for _, w := range assessment.WordPolicy.CustomWords {
 			if w.Action == "BLOCKED" {
-				return "wordPolicy.customWords", true
+				return "wordPolicy.customWords"
 			}
 		}
 		for _, w := range assessment.WordPolicy.ManagedWordLists {
 			if w.Action == "BLOCKED" {
-				return "wordPolicy.managedWordLists", true
+				return "wordPolicy.managedWordLists"
 			}
 		}
 	}
-	return "", false
+	return ""
 }
 
 // joinBody returns the body as a single byte slice, avoiding to call bytes.Join

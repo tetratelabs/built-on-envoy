@@ -602,102 +602,86 @@ func TestOnHttpCalloutDone_BlockedByCustomWordsWithOutputMessage(t *testing.T) {
 	)
 }
 
-func TestIsBlocked(t *testing.T) {
+func TestBlockingPolicy(t *testing.T) {
 	tests := []struct {
-		name       string
-		json       string
-		wantBlock  bool
-		wantPolicy string
+		name string
+		json string
+		want string
 	}{
 		{
-			name:       "empty assessments",
-			json:       `{"assessments":[]}`,
-			wantBlock:  false,
-			wantPolicy: "",
+			name: "empty assessments",
+			json: `{"assessments":[]}`,
+			want: "",
 		},
 		{
-			name:       "contentPolicy.filters BLOCKED",
-			json:       `{"assessments":[{"contentPolicy":{"filters":[{"type":"VIOLENCE","action":"BLOCKED"}]}}]}`,
-			wantBlock:  true,
-			wantPolicy: "contentPolicy.filters",
+			name: "contentPolicy.filters BLOCKED",
+			json: `{"assessments":[{"contentPolicy":{"filters":[{"type":"VIOLENCE","action":"BLOCKED"}]}}]}`,
+			want: "contentPolicy.filters",
 		},
 		{
-			name:       "topicPolicy.topics BLOCKED",
-			json:       `{"assessments":[{"topicPolicy":{"topics":[{"name":"politics","action":"BLOCKED"}]}}]}`,
-			wantBlock:  true,
-			wantPolicy: "topicPolicy.topics",
+			name: "topicPolicy.topics BLOCKED",
+			json: `{"assessments":[{"topicPolicy":{"topics":[{"name":"politics","action":"BLOCKED"}]}}]}`,
+			want: "topicPolicy.topics",
 		},
 		{
-			name:       "sensitiveInformationPolicy.piiEntities BLOCKED",
-			json:       `{"assessments":[{"sensitiveInformationPolicy":{"piiEntities":[{"type":"EMAIL","action":"BLOCKED"}]}}]}`,
-			wantBlock:  true,
-			wantPolicy: "sensitiveInformationPolicy.piiEntities",
+			name: "sensitiveInformationPolicy.piiEntities BLOCKED",
+			json: `{"assessments":[{"sensitiveInformationPolicy":{"piiEntities":[{"type":"EMAIL","action":"BLOCKED"}]}}]}`,
+			want: "sensitiveInformationPolicy.piiEntities",
 		},
 		{
-			name:       "sensitiveInformationPolicy.regexes BLOCKED",
-			json:       `{"assessments":[{"sensitiveInformationPolicy":{"regexes":[{"name":"acct","action":"BLOCKED"}]}}]}`,
-			wantBlock:  true,
-			wantPolicy: "sensitiveInformationPolicy.regexes",
+			name: "sensitiveInformationPolicy.regexes BLOCKED",
+			json: `{"assessments":[{"sensitiveInformationPolicy":{"regexes":[{"name":"acct","action":"BLOCKED"}]}}]}`,
+			want: "sensitiveInformationPolicy.regexes",
 		},
 		{
-			name:       "wordPolicy.customWords BLOCKED",
-			json:       `{"assessments":[{"wordPolicy":{"customWords":[{"match":"forbidden","action":"BLOCKED"}]}}]}`,
-			wantBlock:  true,
-			wantPolicy: "wordPolicy.customWords",
+			name: "wordPolicy.customWords BLOCKED",
+			json: `{"assessments":[{"wordPolicy":{"customWords":[{"match":"forbidden","action":"BLOCKED"}]}}]}`,
+			want: "wordPolicy.customWords",
 		},
 		{
-			name:       "wordPolicy.managedWordLists BLOCKED",
-			json:       `{"assessments":[{"wordPolicy":{"managedWordLists":[{"match":"bad","type":"PROFANITY","action":"BLOCKED"}]}}]}`,
-			wantBlock:  true,
-			wantPolicy: "wordPolicy.managedWordLists",
+			name: "wordPolicy.managedWordLists BLOCKED",
+			json: `{"assessments":[{"wordPolicy":{"managedWordLists":[{"match":"bad","type":"PROFANITY","action":"BLOCKED"}]}}]}`,
+			want: "wordPolicy.managedWordLists",
 		},
 		{
-			name:       "contentPolicy.filters detect-only NONE",
-			json:       `{"assessments":[{"contentPolicy":{"filters":[{"type":"VIOLENCE","action":"NONE","detected":true}]}}]}`,
-			wantBlock:  false,
-			wantPolicy: "",
+			name: "contentPolicy.filters detect-only NONE",
+			json: `{"assessments":[{"contentPolicy":{"filters":[{"type":"VIOLENCE","action":"NONE","detected":true}]}}]}`,
+			want: "",
 		},
 		{
-			name:       "topicPolicy.topics detect-only NONE",
-			json:       `{"assessments":[{"topicPolicy":{"topics":[{"name":"politics","action":"NONE","detected":true}]}}]}`,
-			wantBlock:  false,
-			wantPolicy: "",
+			name: "topicPolicy.topics detect-only NONE",
+			json: `{"assessments":[{"topicPolicy":{"topics":[{"name":"politics","action":"NONE","detected":true}]}}]}`,
+			want: "",
 		},
 		{
-			name:       "sensitiveInformationPolicy.piiEntities detect-only NONE",
-			json:       `{"assessments":[{"sensitiveInformationPolicy":{"piiEntities":[{"type":"EMAIL","action":"NONE","detected":true}]}}]}`,
-			wantBlock:  false,
-			wantPolicy: "",
+			name: "sensitiveInformationPolicy.piiEntities detect-only NONE",
+			json: `{"assessments":[{"sensitiveInformationPolicy":{"piiEntities":[{"type":"EMAIL","action":"NONE","detected":true}]}}]}`,
+			want: "",
 		},
 		{
-			name:       "sensitiveInformationPolicy.regexes detect-only NONE",
-			json:       `{"assessments":[{"sensitiveInformationPolicy":{"regexes":[{"name":"acct","action":"NONE","detected":true}]}}]}`,
-			wantBlock:  false,
-			wantPolicy: "",
+			name: "sensitiveInformationPolicy.regexes detect-only NONE",
+			json: `{"assessments":[{"sensitiveInformationPolicy":{"regexes":[{"name":"acct","action":"NONE","detected":true}]}}]}`,
+			want: "",
 		},
 		{
-			name:       "wordPolicy.customWords detect-only NONE",
-			json:       `{"assessments":[{"wordPolicy":{"customWords":[{"match":"forbidden","action":"NONE","detected":true}]}}]}`,
-			wantBlock:  false,
-			wantPolicy: "",
+			name: "wordPolicy.customWords detect-only NONE",
+			json: `{"assessments":[{"wordPolicy":{"customWords":[{"match":"forbidden","action":"NONE","detected":true}]}}]}`,
+			want: "",
 		},
 		{
-			name:       "wordPolicy.managedWordLists detect-only NONE",
-			json:       `{"assessments":[{"wordPolicy":{"managedWordLists":[{"match":"bad","type":"PROFANITY","action":"NONE","detected":true}]}}]}`,
-			wantBlock:  false,
-			wantPolicy: "",
+			name: "wordPolicy.managedWordLists detect-only NONE",
+			json: `{"assessments":[{"wordPolicy":{"managedWordLists":[{"match":"bad","type":"PROFANITY","action":"NONE","detected":true}]}}]}`,
+			want: "",
 		},
 		{
-			name:       "sensitiveInformationPolicy.piiEntities ANONYMIZED",
-			json:       `{"assessments":[{"sensitiveInformationPolicy":{"piiEntities":[{"type":"EMAIL","action":"ANONYMIZED","detected":true}]}}]}`,
-			wantBlock:  false,
-			wantPolicy: "",
+			name: "sensitiveInformationPolicy.piiEntities ANONYMIZED",
+			json: `{"assessments":[{"sensitiveInformationPolicy":{"piiEntities":[{"type":"EMAIL","action":"ANONYMIZED","detected":true}]}}]}`,
+			want: "",
 		},
 		{
-			name:       "sensitiveInformationPolicy.regexes ANONYMIZED",
-			json:       `{"assessments":[{"sensitiveInformationPolicy":{"regexes":[{"name":"acct","action":"ANONYMIZED","detected":true}]}}]}`,
-			wantBlock:  false,
-			wantPolicy: "",
+			name: "sensitiveInformationPolicy.regexes ANONYMIZED",
+			json: `{"assessments":[{"sensitiveInformationPolicy":{"regexes":[{"name":"acct","action":"ANONYMIZED","detected":true}]}}]}`,
+			want: "",
 		},
 	}
 
@@ -705,9 +689,7 @@ func TestIsBlocked(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var resp ApplyGuardrailResponse
 			require.NoError(t, json.Unmarshal([]byte(tc.json), &resp))
-			gotPolicy, gotBlock := isBlocked(&resp)
-			require.Equal(t, tc.wantBlock, gotBlock)
-			require.Equal(t, tc.wantPolicy, gotPolicy)
+			require.Equal(t, tc.want, blockingPolicy(&resp))
 		})
 	}
 }
