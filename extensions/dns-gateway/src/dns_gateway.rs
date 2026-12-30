@@ -18,6 +18,13 @@ use hickory_proto::serialize::binary::{BinDecodable, BinDecoder};
 use std::net::IpAddr;
 use std::sync::Arc;
 
+fn eq_ignore_case(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
+    a.to_lowercase() == b.to_lowercase()
+}
+
 /// Matches a domain against a pattern.
 /// Supports exact matches, single-level wildcards like "*.aws.com", and a bare "*"
 /// catch-all. A "*.aws.com" wildcard matches exactly one subdomain level, e.g. it
@@ -31,13 +38,13 @@ fn matches_domain(pattern: &str, domain: &str) -> bool {
         return true;
     }
     let Some(base) = pattern.strip_prefix("*.") else {
-        return domain == pattern;
+        return eq_ignore_case(domain, pattern);
     };
 
-    domain
-        .strip_suffix(base)
-        .and_then(|prefix| prefix.strip_suffix('.'))
-        .is_some_and(|label| !label.is_empty() && !label.contains('.'))
+    let Some((label, rest)) = domain.split_once('.') else {
+        return false;
+    };
+    !label.is_empty() && eq_ignore_case(rest, base)
 }
 
 /// The filter configuration that implements
@@ -138,9 +145,16 @@ impl DnsGatewayFilter {
         }
 
         let question = query.queries.first()?;
-        // DNS names are fully qualified with a trailing dot (e.g. "api.aws.com.").
-        // Strip it so our wildcard patterns like "*.aws.com" match correctly.
-        let domain = question.name().to_utf8().trim_end_matches('.').to_string();
+        // DNS names are fully qualified with a trailing dot (e.g. "api.aws.com.") and
+        // case-insensitive per RFC 1035 §2.3.3 (e.g. DNS-0x20 mixed-case queries).
+        // Normalize to lowercase for matching and cache deduplication while preserving
+        // the original query name casing in the DNS response.
+        let domain = question
+            .name()
+            .to_lowercase()
+            .to_utf8()
+            .trim_end_matches('.')
+            .to_string();
 
         // Establish precedence first: the first matcher (in config order) whose pattern matches
         // this domain "owns" it — exactly as before dual-stack. A non-matching domain passes
@@ -168,7 +182,7 @@ impl DnsGatewayFilter {
         // family, return NODATA (fail closed) — never forward, so a client can't obtain a real
         // address of the other family and bypass the winning matcher's routing/authorization.
         let matcher = self.config.domains.iter().find(|m| {
-            m.domain == owner.domain
+            eq_ignore_case(&m.domain, &owner.domain)
                 && m.parse_base_ip()
                     .map(|ip| ip.is_ipv6() == want_v6)
                     .unwrap_or(false)
@@ -895,5 +909,213 @@ mod tests {
             filter.process_dns_query(&query).is_none(),
             "expected None (pass through) when CIDR exhausted and fail_open=true"
         );
+    }
+
+    #[test]
+    fn test_domain_matcher_case_insensitive() {
+        let cases = [
+            ("*.aws.com", "API.AWS.COM", true),
+            ("*.aws.com", "aPi.AwS.cOm", true),
+            ("*.AWS.COM", "api.aws.com", true),
+            ("api.example.com", "API.EXAMPLE.COM", true),
+            ("API.EXAMPLE.COM", "api.example.com", true),
+            ("MÜNCHEN.org", "münchen.org", true),
+            ("*.MÜNCHEN.org", "api.münchen.org", true),
+            ("*.MÜNCHEN.org", "sub.api.münchen.org", false),
+            ("*.aws.com", "SUB.API.AWS.COM", false),
+            ("*.aws.com", "AWS.COM", false),
+            ("*.aws.com", "", false),
+            ("api.example.com", "", false),
+        ];
+
+        for (pattern, domain, expected) in cases {
+            assert_eq!(
+                matches_domain(pattern, domain),
+                expected,
+                "matches_domain({pattern:?}, {domain:?}) should be {expected}"
+            );
+        }
+    }
+
+    /// Builds a DNS query preserving the exact ASCII casing of `domain` on the wire
+    /// (as sent by DNS-0x20 resolvers), bypassing `Name::from_utf8` lowercasing.
+    fn make_dns_query_with_wire_case(domain: &str, record_type: RecordType) -> Vec<u8> {
+        let mut wire = make_dns_query(domain, record_type);
+        let lower_labels: Vec<&str> = domain.trim_end_matches('.').split('.').collect();
+        // Replace each lowercase label in the wire packet with the original-case bytes.
+        let mut pos = 12; // DNS header is 12 bytes
+        for label in lower_labels {
+            let len = wire[pos] as usize;
+            assert_eq!(len, label.len());
+            wire[pos + 1..pos + 1 + len].copy_from_slice(label.as_bytes());
+            pos += 1 + len;
+        }
+        wire
+    }
+
+    #[test]
+    fn test_process_dns_query_case_insensitive_and_cache_dedup() {
+        let filter = DnsGatewayFilter {
+            config: Arc::new(config::DnsGateway {
+                domains: vec![
+                    config::DomainMatcher {
+                        domain: "*.case-test.com".to_string(),
+                        base_ip: "10.160.0.0".to_string(),
+                        prefix_len: 24,
+                        metadata: HashMap::new(),
+                    },
+                    config::DomainMatcher {
+                        domain: "*.CASE-TEST.COM".to_string(),
+                        base_ip: "fd00:c0de::".to_string(),
+                        prefix_len: 64,
+                        metadata: HashMap::new(),
+                    },
+                    config::DomainMatcher {
+                        domain: "EXACT.CASE-TEST.ORG".to_string(),
+                        base_ip: "10.161.0.0".to_string(),
+                        prefix_len: 24,
+                        metadata: HashMap::new(),
+                    },
+                ],
+                fail_open: false,
+            }),
+        };
+
+        // Two mixed-case A queries (e.g. DNS-0x20) must both match and deduplicate to the same VIP.
+        let resp1 = parse_response(
+            &filter
+                .process_dns_query(&make_dns_query_with_wire_case(
+                    "API.CASE-TEST.COM",
+                    RecordType::A,
+                ))
+                .expect("uppercase A query should match"),
+        );
+        let resp2 = parse_response(
+            &filter
+                .process_dns_query(&make_dns_query_with_wire_case(
+                    "aPi.CaSe-TeSt.CoM",
+                    RecordType::A,
+                ))
+                .expect("mixed-case A query should match"),
+        );
+
+        let ip1 = match &resp1.answers[0].data {
+            RData::A(ip) => IpAddr::V4(ip.0),
+            other => panic!("expected A record, got {:?}", other),
+        };
+        let ip2 = match &resp2.answers[0].data {
+            RData::A(ip) => IpAddr::V4(ip.0),
+            other => panic!("expected A record, got {:?}", other),
+        };
+        assert_eq!(
+            ip1, ip2,
+            "mixed-case queries must reuse the same virtual IP"
+        );
+        assert_eq!(
+            get_cache().lookup(ip1).unwrap().0,
+            "api.case-test.com",
+            "cache should store canonical lowercase domain"
+        );
+        // DNS-0x20: response answer name echoes the original query casing.
+        assert_eq!(resp2.answers[0].name.to_utf8(), "aPi.CaSe-TeSt.CoM.");
+
+        // Dual-stack pairing across differently cased matcher patterns.
+        let aaaa = parse_response(
+            &filter
+                .process_dns_query(&make_dns_query_with_wire_case(
+                    "ApI.cAsE-tEsT.cOm",
+                    RecordType::AAAA,
+                ))
+                .expect("mixed-case AAAA query should match dual-stack v6 matcher"),
+        );
+        assert_eq!(aaaa.answers.len(), 1);
+        assert!(matches!(&aaaa.answers[0].data, RData::AAAA(_)));
+
+        // Exact matcher with uppercase config pattern matches lowercase query.
+        let exact = parse_response(
+            &filter
+                .process_dns_query(&make_dns_query("exact.case-test.org", RecordType::A))
+                .expect("lowercase query should match uppercase exact matcher"),
+        );
+        assert_eq!(exact.answers.len(), 1);
+        assert!(matches!(&exact.answers[0].data, RData::A(_)));
+    }
+
+    #[test]
+    fn test_process_dns_query_punycode_case_insensitive_and_cache_dedup() {
+        let filter = DnsGatewayFilter {
+            config: Arc::new(config::DnsGateway {
+                domains: vec![
+                    config::DomainMatcher {
+                        domain: "MÜNCHEN.idn-case-test.org".to_string(),
+                        base_ip: "10.162.0.0".to_string(),
+                        prefix_len: 24,
+                        metadata: HashMap::new(),
+                    },
+                    config::DomainMatcher {
+                        domain: "münchen.idn-case-test.org".to_string(),
+                        base_ip: "fd00:1d0a::".to_string(),
+                        prefix_len: 64,
+                        metadata: HashMap::new(),
+                    },
+                ],
+                fail_open: false,
+            }),
+        };
+
+        // DNS-0x20 mixed-case punycode label ("xN--mnchen-3ya") must decode to the same
+        // UTF-8 domain ("münchen.idn-case-test.org") as lowercase punycode, match the
+        // uppercase IDN pattern, and share its VIP.
+        let resp_mixed = parse_response(
+            &filter
+                .process_dns_query(&make_dns_query_with_wire_case(
+                    "xN--mnchen-3ya.idn-case-test.org",
+                    RecordType::A,
+                ))
+                .expect("mixed-case punycode query should match uppercase IDN matcher"),
+        );
+        let resp_lower = parse_response(
+            &filter
+                .process_dns_query(&make_dns_query_with_wire_case(
+                    "xn--mnchen-3ya.idn-case-test.org",
+                    RecordType::A,
+                ))
+                .expect("lowercase punycode query should match uppercase IDN matcher"),
+        );
+
+        let ip_mixed = match &resp_mixed.answers[0].data {
+            RData::A(ip) => IpAddr::V4(ip.0),
+            other => panic!("expected A record, got {:?}", other),
+        };
+        let ip_lower = match &resp_lower.answers[0].data {
+            RData::A(ip) => IpAddr::V4(ip.0),
+            other => panic!("expected A record, got {:?}", other),
+        };
+        assert_eq!(
+            ip_mixed, ip_lower,
+            "mixed-case and lowercase punycode queries must reuse the same virtual IP"
+        );
+        assert_eq!(
+            get_cache().lookup(ip_mixed).unwrap().0,
+            "münchen.idn-case-test.org",
+            "cache should store canonical decoded UTF-8 domain"
+        );
+        // DNS-0x20: response answer name echoes the original wire query casing.
+        assert_eq!(
+            resp_mixed.answers[0].name.to_ascii(),
+            "xN--mnchen-3ya.idn-case-test.org."
+        );
+
+        // Dual-stack pairing across differently cased Unicode IDN patterns.
+        let aaaa = parse_response(
+            &filter
+                .process_dns_query(&make_dns_query_with_wire_case(
+                    "xN--mnchen-3ya.idn-case-test.org",
+                    RecordType::AAAA,
+                ))
+                .expect("mixed-case punycode AAAA query should match dual-stack IDN v6 matcher"),
+        );
+        assert_eq!(aaaa.answers.len(), 1);
+        assert!(matches!(&aaaa.answers[0].data, RData::AAAA(_)));
     }
 }
