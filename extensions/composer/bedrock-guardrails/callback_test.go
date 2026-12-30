@@ -345,42 +345,14 @@ func blockedPIIResponse(guardrailID, guardrailVersion string) []byte {
 	return b
 }
 
-// blockedRegexResponse returns a guardrail response blocked by a sensitive information regex.
-func blockedRegexResponse(guardrailID, guardrailVersion string) []byte {
-	resp := map[string]any{
-		"action":  "GUARDRAIL_INTERVENED",
-		"outputs": []any{},
-		"assessments": []any{
-			map[string]any{
-				"appliedGuardrailDetails": map[string]any{
-					"guardrailId":      guardrailID,
-					"guardrailVersion": guardrailVersion,
-				},
-				"contentPolicy": map[string]any{"filters": []any{}},
-				"topicPolicy":   map[string]any{"topics": []any{}},
-				"sensitiveInformationPolicy": map[string]any{
-					"piiEntities": []any{},
-					"regexes": []any{
-						map[string]any{
-							"name":   "account-id",
-							"match":  "ACCT-1234",
-							"regex":  "ACCT-[0-9]{4}",
-							"action": "BLOCKED",
-						},
-					},
-				},
-			},
-		},
-	}
-	b, _ := json.Marshal(resp)
-	return b
-}
-
-// blockedCustomWordsResponse returns a guardrail response blocked by word policy customWords.
+// blockedCustomWordsResponse returns a guardrail response blocked by word policy customWords,
+// including a blocked message in outputs matching the production ApplyGuardrail shape.
 func blockedCustomWordsResponse(guardrailID, guardrailVersion string) []byte {
 	resp := map[string]any{
-		"action":  "GUARDRAIL_INTERVENED",
-		"outputs": []any{},
+		"action": "GUARDRAIL_INTERVENED",
+		"outputs": []any{
+			map[string]any{"text": "Sorry, the model cannot answer this question."},
+		},
 		"assessments": []any{
 			map[string]any{
 				"appliedGuardrailDetails": map[string]any{
@@ -394,36 +366,6 @@ func blockedCustomWordsResponse(guardrailID, guardrailVersion string) []byte {
 					"customWords": []any{
 						map[string]any{
 							"match":  "forbidden-term",
-							"action": "BLOCKED",
-						},
-					},
-				},
-			},
-		},
-	}
-	b, _ := json.Marshal(resp)
-	return b
-}
-
-// blockedManagedWordListsResponse returns a guardrail response blocked by word policy managedWordLists.
-func blockedManagedWordListsResponse(guardrailID, guardrailVersion string) []byte {
-	resp := map[string]any{
-		"action":  "GUARDRAIL_INTERVENED",
-		"outputs": []any{},
-		"assessments": []any{
-			map[string]any{
-				"appliedGuardrailDetails": map[string]any{
-					"guardrailId":      guardrailID,
-					"guardrailVersion": guardrailVersion,
-				},
-				"contentPolicy":              map[string]any{"filters": []any{}},
-				"topicPolicy":                map[string]any{"topics": []any{}},
-				"sensitiveInformationPolicy": map[string]any{"piiEntities": []any{}},
-				"wordPolicy": map[string]any{
-					"managedWordLists": []any{
-						map[string]any{
-							"match":  "profane-word",
-							"type":   "PROFANITY",
 							"action": "BLOCKED",
 						},
 					},
@@ -632,7 +574,7 @@ func TestOnHttpCalloutDone_BlockedByPIIPolicy(t *testing.T) {
 	)
 }
 
-func TestOnHttpCalloutDone_BlockedByRegexPolicy(t *testing.T) {
+func TestOnHttpCalloutDone_BlockedByCustomWordsWithOutputMessage(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -642,29 +584,13 @@ func TestOnHttpCalloutDone_BlockedByRegexPolicy(t *testing.T) {
 
 	a := &applyGuardrailCallback{
 		handle: mockHandle,
-		body:   []byte(`{"messages":[{"role":"user","content":"my account is ACCT-1234"}],"model":"gpt-4"}`),
-		cfg: &bedrockGuardrailsConfig{
-			BedrockGuardrails: []bedrockGuardrail{{Identifier: "g1", Version: "1"}},
-		},
-	}
-
-	a.OnHttpCalloutDone(1, shared.HttpCalloutSuccess,
-		[][2]shared.UnsafeEnvoyBuffer{{pkg.UnsafeBufferFromBytes([]byte(":status")), pkg.UnsafeBufferFromBytes([]byte("200"))}},
-		[]shared.UnsafeEnvoyBuffer{pkg.UnsafeBufferFromBytes(blockedRegexResponse("g1", "1"))},
-	)
-}
-
-func TestOnHttpCalloutDone_BlockedByCustomWordsPolicy(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockHandle := mocks.NewMockHttpFilterHandle(ctrl)
-	mockHandle.EXPECT().Log(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
-	mockHandle.EXPECT().SendLocalResponse(uint32(http.StatusBadRequest), gomock.Any(), gomock.Any(), "").Times(1)
-
-	a := &applyGuardrailCallback{
-		handle: mockHandle,
-		body:   []byte(`{"messages":[{"role":"user","content":"contains forbidden-term"}],"model":"gpt-4"}`),
+		body: []byte(`{
+			"messages":[
+				{"role":"user","content":"first message"},
+				{"role":"user","content":"contains forbidden-term"}
+			],
+			"model":"gpt-4"
+		}`),
 		cfg: &bedrockGuardrailsConfig{
 			BedrockGuardrails: []bedrockGuardrail{{Identifier: "g1", Version: "1"}},
 		},
@@ -676,26 +602,114 @@ func TestOnHttpCalloutDone_BlockedByCustomWordsPolicy(t *testing.T) {
 	)
 }
 
-func TestOnHttpCalloutDone_BlockedByManagedWordListsPolicy(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	mockHandle := mocks.NewMockHttpFilterHandle(ctrl)
-	mockHandle.EXPECT().Log(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
-	mockHandle.EXPECT().SendLocalResponse(uint32(http.StatusBadRequest), gomock.Any(), gomock.Any(), "").Times(1)
-
-	a := &applyGuardrailCallback{
-		handle: mockHandle,
-		body:   []byte(`{"messages":[{"role":"user","content":"contains profane-word"}],"model":"gpt-4"}`),
-		cfg: &bedrockGuardrailsConfig{
-			BedrockGuardrails: []bedrockGuardrail{{Identifier: "g1", Version: "1"}},
+func TestIsBlocked(t *testing.T) {
+	tests := []struct {
+		name       string
+		json       string
+		wantBlock  bool
+		wantPolicy string
+	}{
+		{
+			name:       "empty assessments",
+			json:       `{"assessments":[]}`,
+			wantBlock:  false,
+			wantPolicy: "",
+		},
+		{
+			name:       "contentPolicy.filters BLOCKED",
+			json:       `{"assessments":[{"contentPolicy":{"filters":[{"type":"VIOLENCE","action":"BLOCKED"}]}}]}`,
+			wantBlock:  true,
+			wantPolicy: "contentPolicy.filters",
+		},
+		{
+			name:       "topicPolicy.topics BLOCKED",
+			json:       `{"assessments":[{"topicPolicy":{"topics":[{"name":"politics","action":"BLOCKED"}]}}]}`,
+			wantBlock:  true,
+			wantPolicy: "topicPolicy.topics",
+		},
+		{
+			name:       "sensitiveInformationPolicy.piiEntities BLOCKED",
+			json:       `{"assessments":[{"sensitiveInformationPolicy":{"piiEntities":[{"type":"EMAIL","action":"BLOCKED"}]}}]}`,
+			wantBlock:  true,
+			wantPolicy: "sensitiveInformationPolicy.piiEntities",
+		},
+		{
+			name:       "sensitiveInformationPolicy.regexes BLOCKED",
+			json:       `{"assessments":[{"sensitiveInformationPolicy":{"regexes":[{"name":"acct","action":"BLOCKED"}]}}]}`,
+			wantBlock:  true,
+			wantPolicy: "sensitiveInformationPolicy.regexes",
+		},
+		{
+			name:       "wordPolicy.customWords BLOCKED",
+			json:       `{"assessments":[{"wordPolicy":{"customWords":[{"match":"forbidden","action":"BLOCKED"}]}}]}`,
+			wantBlock:  true,
+			wantPolicy: "wordPolicy.customWords",
+		},
+		{
+			name:       "wordPolicy.managedWordLists BLOCKED",
+			json:       `{"assessments":[{"wordPolicy":{"managedWordLists":[{"match":"bad","type":"PROFANITY","action":"BLOCKED"}]}}]}`,
+			wantBlock:  true,
+			wantPolicy: "wordPolicy.managedWordLists",
+		},
+		{
+			name:       "contentPolicy.filters detect-only NONE",
+			json:       `{"assessments":[{"contentPolicy":{"filters":[{"type":"VIOLENCE","action":"NONE","detected":true}]}}]}`,
+			wantBlock:  false,
+			wantPolicy: "",
+		},
+		{
+			name:       "topicPolicy.topics detect-only NONE",
+			json:       `{"assessments":[{"topicPolicy":{"topics":[{"name":"politics","action":"NONE","detected":true}]}}]}`,
+			wantBlock:  false,
+			wantPolicy: "",
+		},
+		{
+			name:       "sensitiveInformationPolicy.piiEntities detect-only NONE",
+			json:       `{"assessments":[{"sensitiveInformationPolicy":{"piiEntities":[{"type":"EMAIL","action":"NONE","detected":true}]}}]}`,
+			wantBlock:  false,
+			wantPolicy: "",
+		},
+		{
+			name:       "sensitiveInformationPolicy.regexes detect-only NONE",
+			json:       `{"assessments":[{"sensitiveInformationPolicy":{"regexes":[{"name":"acct","action":"NONE","detected":true}]}}]}`,
+			wantBlock:  false,
+			wantPolicy: "",
+		},
+		{
+			name:       "wordPolicy.customWords detect-only NONE",
+			json:       `{"assessments":[{"wordPolicy":{"customWords":[{"match":"forbidden","action":"NONE","detected":true}]}}]}`,
+			wantBlock:  false,
+			wantPolicy: "",
+		},
+		{
+			name:       "wordPolicy.managedWordLists detect-only NONE",
+			json:       `{"assessments":[{"wordPolicy":{"managedWordLists":[{"match":"bad","type":"PROFANITY","action":"NONE","detected":true}]}}]}`,
+			wantBlock:  false,
+			wantPolicy: "",
+		},
+		{
+			name:       "sensitiveInformationPolicy.piiEntities ANONYMIZED",
+			json:       `{"assessments":[{"sensitiveInformationPolicy":{"piiEntities":[{"type":"EMAIL","action":"ANONYMIZED","detected":true}]}}]}`,
+			wantBlock:  false,
+			wantPolicy: "",
+		},
+		{
+			name:       "sensitiveInformationPolicy.regexes ANONYMIZED",
+			json:       `{"assessments":[{"sensitiveInformationPolicy":{"regexes":[{"name":"acct","action":"ANONYMIZED","detected":true}]}}]}`,
+			wantBlock:  false,
+			wantPolicy: "",
 		},
 	}
 
-	a.OnHttpCalloutDone(1, shared.HttpCalloutSuccess,
-		[][2]shared.UnsafeEnvoyBuffer{{pkg.UnsafeBufferFromBytes([]byte(":status")), pkg.UnsafeBufferFromBytes([]byte("200"))}},
-		[]shared.UnsafeEnvoyBuffer{pkg.UnsafeBufferFromBytes(blockedManagedWordListsResponse("g1", "1"))},
-	)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var resp ApplyGuardrailResponse
+			require.NoError(t, json.Unmarshal([]byte(tc.json), &resp))
+			gotPolicy, gotBlock := isBlocked(&resp)
+			require.Equal(t, tc.wantBlock, gotBlock)
+			require.Equal(t, tc.wantPolicy, gotPolicy)
+		})
+	}
 }
 
 func TestOnHttpCalloutDone_RegexAnonymizedNotBlocked(t *testing.T) {

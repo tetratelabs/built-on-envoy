@@ -76,6 +76,7 @@ func (a *applyGuardrailCallback) OnHttpCalloutDone(_ uint64, result shared.HttpC
 
 	newBody := a.body
 	blocked := false
+	var blockedPolicy string
 	var messages []string
 	if e := json.Unmarshal(fullbody, &resp); e != nil {
 		sendLocalRespError(a.handle, shared.LogLevelError, http.StatusBadGateway, fmt.Sprintf("failed to unmarshal response: %v", e.Error()), fullbody)
@@ -84,9 +85,12 @@ func (a *applyGuardrailCallback) OnHttpCalloutDone(_ uint64, result shared.HttpC
 	a.handle.Log(shared.LogLevelDebug, "bedrock-guardrails: got response back: %+v", resp)
 
 	// Guardrail took action, figure out if request is blocked and build the list of messages to replace, if any
-	if resp.Action == "GUARDRAIL_INTERVENED" && isBlocked(resp) {
-		a.handle.Log(shared.LogLevelDebug, "bedrock-guardrails: request has been blocked")
-		blocked = true
+	if resp.Action == "GUARDRAIL_INTERVENED" {
+		if policy, ok := isBlocked(resp); ok {
+			a.handle.Log(shared.LogLevelDebug, "bedrock-guardrails: request has been blocked by %s", policy)
+			blocked = true
+			blockedPolicy = policy
+		}
 	}
 	if len(resp.Outputs) > 0 {
 		for _, output := range resp.Outputs {
@@ -97,7 +101,7 @@ func (a *applyGuardrailCallback) OnHttpCalloutDone(_ uint64, result shared.HttpC
 
 	// Request blocked by some guardrail
 	if blocked {
-		a.handle.Log(shared.LogLevelInfo, "bedrock-guardrails: guardrail blocked the request")
+		a.handle.Log(shared.LogLevelInfo, "bedrock-guardrails: guardrail blocked the request (policy=%s)", blockedPolicy)
 		newBodyBytes, e := json.Marshal(map[string]any{
 			"messages": messages,
 		})
@@ -178,42 +182,43 @@ func (a *applyGuardrailCallback) OnHttpCalloutDone(_ uint64, result shared.HttpC
 	a.handle.ContinueRequest()
 }
 
-// isBlocked reports whether any policy in the guardrail assessments blocked the request.
-func isBlocked(resp *ApplyGuardrailResponse) bool {
+// isBlocked reports whether any policy in the guardrail assessments blocked the request,
+// returning the name of the blocking policy alongside the boolean.
+func isBlocked(resp *ApplyGuardrailResponse) (string, bool) {
 	for i := range resp.Assessments {
 		assessment := &resp.Assessments[i]
 		for _, f := range assessment.ContentPolicy.Filters {
 			if f.Action == "BLOCKED" {
-				return true
+				return "contentPolicy.filters", true
 			}
 		}
 		for _, topic := range assessment.TopicPolicy.Topics {
 			if topic.Action == "BLOCKED" {
-				return true
+				return "topicPolicy.topics", true
 			}
 		}
 		for _, p := range assessment.SensitiveInformationPolicy.PiiEntities {
 			if p.Action == "BLOCKED" {
-				return true
+				return "sensitiveInformationPolicy.piiEntities", true
 			}
 		}
 		for _, r := range assessment.SensitiveInformationPolicy.Regexes {
 			if r.Action == "BLOCKED" {
-				return true
+				return "sensitiveInformationPolicy.regexes", true
 			}
 		}
 		for _, w := range assessment.WordPolicy.CustomWords {
 			if w.Action == "BLOCKED" {
-				return true
+				return "wordPolicy.customWords", true
 			}
 		}
 		for _, w := range assessment.WordPolicy.ManagedWordLists {
 			if w.Action == "BLOCKED" {
-				return true
+				return "wordPolicy.managedWordLists", true
 			}
 		}
 	}
-	return false
+	return "", false
 }
 
 // joinBody returns the body as a single byte slice, avoiding to call bytes.Join
