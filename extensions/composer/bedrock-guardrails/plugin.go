@@ -114,7 +114,7 @@ func (f *bedrockGuardrailsHTTPFilter) processRequestbody() bool {
 		f.config.Cluster,
 		calloutHeaders,
 		calloutBody,
-		1000*20, // 20sec default
+		f.config.TimeoutMs,
 		&applyGuardrailCallback{
 			cfg:    f.config,
 			handle: f.handle,

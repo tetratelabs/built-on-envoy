@@ -484,7 +484,7 @@ func TestOnRequestBody_ValidBody_CalloutSuccess(t *testing.T) {
 		"bedrock-cluster",
 		gomock.Any(), // headers
 		gomock.Any(), // body
-		uint64(1000*20),
+		uint64(1000*10),
 		gomock.Any(), // callback
 	).Return(shared.HttpCalloutInitSuccess, uint64(1)).Times(1)
 
@@ -492,6 +492,7 @@ func TestOnRequestBody_ValidBody_CalloutSuccess(t *testing.T) {
 		Cluster:         "bedrock-cluster",
 		BedrockEndpoint: "bedrock.us-east-1.amazonaws.com",
 		BedrockAPIKey:   "my-api-key",
+		TimeoutMs:       1000 * 10,
 		BedrockGuardrails: []bedrockGuardrail{
 			{Identifier: "g1", Version: "1"},
 		},
@@ -636,6 +637,62 @@ func TestOnRequestBody_MultipleGuardrails_FirstTriggered(t *testing.T) {
 
 	// Only the first guardrail should have been called
 	require.Equal(t, "/guardrail/first-guardrail/version/1/apply", headerValue(capturedHeaders, ":path"))
+}
+
+func TestOnRequestBody_UsesConfiguredTimeout(t *testing.T) {
+	tests := []struct {
+		name            string
+		configJSON      string
+		expectedTimeout uint64
+	}{
+		{
+			name:            "custom bedrock_timeoutms",
+			configJSON:      `{"bedrock_cluster":"bedrock-cluster","bedrock_endpoint":"bedrock.us-east-1.amazonaws.com","bedrock_api_key":"my-api-key","bedrock_timeoutms":5000,"bedrock_guardrails":[{"identifier":"g1","version":"1"}]}`,
+			expectedTimeout: 5000,
+		},
+		{
+			name:            "default timeout when omitted",
+			configJSON:      `{"bedrock_cluster":"bedrock-cluster","bedrock_endpoint":"bedrock.us-east-1.amazonaws.com","bedrock_api_key":"my-api-key","bedrock_guardrails":[{"identifier":"g1","version":"1"}]}`,
+			expectedTimeout: 10000,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+			mockHandle := mocks.NewMockHttpFilterHandle(ctrl)
+			mockHandle.EXPECT().Log(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+
+			cfg, err := parseConfig([]byte(tc.configJSON))
+			require.NoError(t, err)
+
+			bodyBytes := []byte(`{"messages":[{"role":"user","content":"hello"}],"model":"gpt-4"}`)
+			fakeBuffer := fake.NewFakeBodyBuffer(bodyBytes)
+			mockHandle.EXPECT().BufferedRequestBody().Return(fakeBuffer).AnyTimes()
+			mockHandle.EXPECT().ReceivedRequestBody().Return(fakeBuffer).AnyTimes()
+			mockHandle.EXPECT().ReceivedBufferedRequestBody().Return(true).Times(1)
+
+			fakeHeaders := fake.NewFakeHeaderMap(map[string][]string{})
+			mockHandle.EXPECT().RequestHeaders().Return(fakeHeaders).AnyTimes()
+
+			mockHandle.EXPECT().HttpCallout(
+				"bedrock-cluster",
+				gomock.Any(),
+				gomock.Any(),
+				tc.expectedTimeout,
+				gomock.Any(),
+			).Return(shared.HttpCalloutInitSuccess, uint64(1)).Times(1)
+
+			filter := &bedrockGuardrailsHTTPFilter{
+				handle: mockHandle,
+				config: cfg,
+			}
+
+			result := filter.OnRequestBody(fake.NewFakeBodyBuffer(bodyBytes), true)
+			require.Equal(t, shared.BodyStatusStopAndBuffer, result)
+		})
+	}
 }
 
 func toUnsafeEnvoyBufferHeaders(headers [][2]string) [][2]shared.UnsafeEnvoyBuffer {
