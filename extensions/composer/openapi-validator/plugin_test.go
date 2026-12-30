@@ -902,6 +902,71 @@ func TestOnRequestTrailers_AlreadyProcessed(t *testing.T) {
 	require.Equal(t, shared.TrailersStatusContinue, trailersStatus)
 }
 
+func TestOnRequestHeaders_UnmatchedOrDryRun_SkipsBodyAndTrailers(t *testing.T) {
+	tests := []struct {
+		name    string
+		cfg     openAPIValidatorConfig
+		headers map[string][]string
+	}{
+		{
+			name: "allow_unmatched_paths with body and max_body_bytes",
+			cfg: openAPIValidatorConfig{
+				AllowUnmatchedPaths: true,
+				MaxBodyBytes:        4,
+			},
+			headers: map[string][]string{
+				":method":    {"POST"},
+				":path":      {"/unknown"},
+				":authority": {"example.com"},
+				":scheme":    {"http"},
+			},
+		},
+		{
+			name: "dry_run unmatched path with body",
+			cfg: openAPIValidatorConfig{
+				DryRun:       true,
+				MaxBodyBytes: 4,
+			},
+			headers: map[string][]string{
+				":method":    {"POST"},
+				":path":      {"/unknown"},
+				":authority": {"example.com"},
+				":scheme":    {"http"},
+			},
+		},
+		{
+			name: "dry_run invalid request headers with body",
+			cfg: openAPIValidatorConfig{
+				DryRun: true,
+			},
+			headers: map[string][]string{
+				":method":    {"BAD METHOD"},
+				":path":      {"/users"},
+				":authority": {"example.com"},
+				":scheme":    {"http"},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := tc.cfg
+			filter, _ := createTestFilter(t, testSpec, &cfg)
+
+			headers := fake.NewFakeHeaderMap(tc.headers)
+			require.Equal(t, shared.HeadersStatusContinue, filter.OnRequestHeaders(headers, false))
+			assert.True(t, filter.requestProcessed)
+
+			body := fake.NewFakeBodyBuffer([]byte(`{"hello":"world"}`))
+			require.Equal(t, shared.BodyStatusContinue, filter.OnRequestBody(body, false))
+			require.Equal(t, shared.BodyStatusContinue, filter.OnRequestBody(body, true))
+
+			trailers := fake.NewFakeHeaderMap(map[string][]string{})
+			require.Equal(t, shared.TrailersStatusContinue, filter.OnRequestTrailers(trailers))
+		})
+	}
+}
+
 func newPluginHandleWithoutPerRouteConfig(ctrl *gomock.Controller) *mocks.MockHttpFilterHandle {
 	h := mocks.NewMockHttpFilterHandle(ctrl)
 	h.EXPECT().GetMostSpecificConfig().Return(nil).AnyTimes()
