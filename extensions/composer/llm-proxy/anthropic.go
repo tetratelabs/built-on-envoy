@@ -87,11 +87,10 @@ func parseAnthropicResponse(body []byte) (LLMResponse, error) {
 
 // anthropicLLMResponseChunk implements LLMResponseChunk for the Anthropic streaming API.
 type anthropicLLMResponseChunk struct {
-	raw   anthropicUsage
-	usage LLMUsage
+	raw anthropicUsage
 }
 
-func (c *anthropicLLMResponseChunk) GetUsage() LLMUsage { return c.usage }
+func (c *anthropicLLMResponseChunk) GetUsage() LLMUsage { return anthropicUsageToLLM(c.raw) }
 
 // parseAnthropicChunk parses a single Anthropic SSE event and returns an
 // LLMResponseChunk containing any usage data carried by that event.
@@ -103,20 +102,14 @@ func parseAnthropicChunk(eventType string, data []byte) (anthropicLLMResponseChu
 		if err := json.Unmarshal(data, &msg); err != nil {
 			return anthropicLLMResponseChunk{}, err
 		}
-		return anthropicLLMResponseChunk{
-			raw:   msg.Message.Usage,
-			usage: anthropicUsageToLLM(msg.Message.Usage),
-		}, nil
+		return anthropicLLMResponseChunk{raw: msg.Message.Usage}, nil
 
 	case "message_delta":
 		var delta anthropicMessageDeltaData
 		if err := json.Unmarshal(data, &delta); err != nil {
 			return anthropicLLMResponseChunk{}, err
 		}
-		return anthropicLLMResponseChunk{
-			raw:   delta.Usage,
-			usage: anthropicUsageToLLM(delta.Usage),
-		}, nil
+		return anthropicLLMResponseChunk{raw: delta.Usage}, nil
 	}
 	return anthropicLLMResponseChunk{}, nil
 }
@@ -195,7 +188,7 @@ func (a *anthropicSSEParser) processEvent(eventType string, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("llm-proxy: failed to parse Anthropic SSE event %q: %w", eventType, err)
 	}
-	if chunk.raw != (anthropicUsage{}) {
+	if chunk.GetUsage() != (LLMUsage{}) {
 		if chunk.raw.InputTokens > 0 {
 			a.usage.InputTokens = chunk.raw.InputTokens
 		}
