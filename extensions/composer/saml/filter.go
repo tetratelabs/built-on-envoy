@@ -230,10 +230,17 @@ func (f *samlHTTPFilter) onRequestComplete() bool {
 func (f *samlHTTPFilter) setUpstreamHeaders(headers shared.HeaderMap, session *SessionData) {
 	cfg := f.cfg.config
 
+	// Remove all configured attribute headers first so that client-supplied headers
+	// for absent or empty attributes are not forwarded, without clobbering the
+	// subject header or another attribute mapped to the same header name.
+	for _, headerName := range cfg.AttributeHeaders {
+		headers.Remove(headerName)
+	}
+
 	// Set the subject (NameID) header.
 	headers.Set(cfg.SubjectHeader, session.NameID)
 
-	// Set attribute headers.
+	// Set attribute headers for attributes that are present and non-empty in the session.
 	for samlAttr, headerName := range cfg.AttributeHeaders {
 		if values, ok := session.Attributes[samlAttr]; ok && len(values) > 0 {
 			// Join multiple values with comma.
