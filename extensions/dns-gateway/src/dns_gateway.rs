@@ -18,14 +18,7 @@ use hickory_proto::serialize::binary::{BinDecodable, BinDecoder};
 use std::net::IpAddr;
 use std::sync::Arc;
 
-fn eq_ignore_case(a: &str, b: &str) -> bool {
-    if a.is_ascii() && b.is_ascii() {
-        return a.eq_ignore_ascii_case(b);
-    }
-    a.to_lowercase() == b.to_lowercase()
-}
-
-/// Matches a domain against a pattern.
+/// Matches a canonicalized domain against a canonicalized pattern.
 /// Supports exact matches, single-level wildcards like "*.aws.com", and a bare "*"
 /// catch-all. A "*.aws.com" wildcard matches exactly one subdomain level, e.g. it
 /// matches "api.aws.com" but not "sub.api.aws.com".
@@ -38,13 +31,13 @@ fn matches_domain(pattern: &str, domain: &str) -> bool {
         return true;
     }
     let Some(base) = pattern.strip_prefix("*.") else {
-        return eq_ignore_case(domain, pattern);
+        return domain == pattern;
     };
 
     let Some((label, rest)) = domain.split_once('.') else {
         return false;
     };
-    !label.is_empty() && eq_ignore_case(rest, base)
+    !label.is_empty() && rest == base
 }
 
 /// The filter configuration that implements
@@ -61,11 +54,11 @@ impl DnsGatewayFilterConfig {
     /// The config arrives as the JSON object passed via `--config`, e.g.
     /// `{"domains":[...],"fail_open":false}`.
     pub fn new(config: &[u8]) -> Option<Self> {
-        let gateway_config: config::DnsGateway = serde_json::from_slice(config)
+        let mut gateway_config: config::DnsGateway = serde_json::from_slice(config)
             .map_err(|e| envoy_log_error!("Invalid DNS gateway config: {e}"))
             .ok()?;
 
-        for d in &gateway_config.domains {
+        for d in &mut gateway_config.domains {
             // A bare "*" is an accepted catch-all (it matches every queried domain at runtime
             // via matches_domain). Skip the DNS-name parse and the bare-wildcard rejection for
             // it — those reject "*" as an invalid host — but still validate its base_ip and
@@ -81,6 +74,8 @@ impl DnsGatewayFilterConfig {
                     );
                     return None;
                 }
+                let canonical = name.to_lowercase().to_utf8();
+                d.domain = canonical.trim_end_matches('.').to_string();
             }
 
             // Accept both IPv4 (A) and IPv6 (AAAA) base addresses. The address family of
@@ -182,7 +177,7 @@ impl DnsGatewayFilter {
         // family, return NODATA (fail closed) — never forward, so a client can't obtain a real
         // address of the other family and bypass the winning matcher's routing/authorization.
         let matcher = self.config.domains.iter().find(|m| {
-            eq_ignore_case(&m.domain, &owner.domain)
+            m.domain == owner.domain
                 && m.parse_base_ip()
                     .map(|ip| ip.is_ipv6() == want_v6)
                     .unwrap_or(false)
@@ -912,27 +907,40 @@ mod tests {
     }
 
     #[test]
-    fn test_domain_matcher_case_insensitive() {
+    fn test_domain_matcher_canonicalization() {
         let cases = [
-            ("*.aws.com", "API.AWS.COM", true),
-            ("*.aws.com", "aPi.AwS.cOm", true),
             ("*.AWS.COM", "api.aws.com", true),
-            ("api.example.com", "API.EXAMPLE.COM", true),
             ("API.EXAMPLE.COM", "api.example.com", true),
             ("MÜNCHEN.org", "münchen.org", true),
             ("*.MÜNCHEN.org", "api.münchen.org", true),
+            ("mu\u{0308}nchen.org", "münchen.org", true),
+            ("*.mu\u{0308}nchen.org", "api.münchen.org", true),
             ("*.MÜNCHEN.org", "sub.api.münchen.org", false),
-            ("*.aws.com", "SUB.API.AWS.COM", false),
-            ("*.aws.com", "AWS.COM", false),
+            ("*.aws.com", "sub.api.aws.com", false),
+            ("*.aws.com", "aws.com", false),
             ("*.aws.com", "", false),
             ("api.example.com", "", false),
+            // RFC 4343 §3: DNS case-insensitivity is ASCII-only; U+212A KELVIN SIGN must not
+            // match ASCII 'k'.
+            ("kaws.com", "\u{212a}aws.com", false),
+            ("*.kaws.com", "api.\u{212a}aws.com", false),
         ];
 
         for (pattern, domain, expected) in cases {
+            let cfg_json = serde_json::json!({
+                "domains": [{
+                    "domain": pattern,
+                    "base_ip": "10.160.0.0",
+                    "prefix_len": 24,
+                }]
+            });
+            let cfg = DnsGatewayFilterConfig::new(cfg_json.to_string().as_bytes())
+                .unwrap_or_else(|| panic!("config should accept pattern {pattern:?}"));
+            let canonical_pattern = &cfg.config.domains[0].domain;
             assert_eq!(
-                matches_domain(pattern, domain),
+                matches_domain(canonical_pattern, domain),
                 expected,
-                "matches_domain({pattern:?}, {domain:?}) should be {expected}"
+                "matches_domain({canonical_pattern:?} [from {pattern:?}], {domain:?}) should be {expected}"
             );
         }
     }
@@ -955,30 +963,30 @@ mod tests {
 
     #[test]
     fn test_process_dns_query_case_insensitive_and_cache_dedup() {
+        let cfg_json = serde_json::json!({
+            "domains": [
+                {
+                    "domain": "*.case-test.com",
+                    "base_ip": "10.160.0.0",
+                    "prefix_len": 24,
+                },
+                {
+                    "domain": "*.CASE-TEST.COM",
+                    "base_ip": "fd00:c0de::",
+                    "prefix_len": 64,
+                },
+                {
+                    "domain": "EXACT.CASE-TEST.ORG",
+                    "base_ip": "10.161.0.0",
+                    "prefix_len": 24,
+                },
+            ],
+            "fail_open": false,
+        });
+        let cfg =
+            DnsGatewayFilterConfig::new(cfg_json.to_string().as_bytes()).expect("valid config");
         let filter = DnsGatewayFilter {
-            config: Arc::new(config::DnsGateway {
-                domains: vec![
-                    config::DomainMatcher {
-                        domain: "*.case-test.com".to_string(),
-                        base_ip: "10.160.0.0".to_string(),
-                        prefix_len: 24,
-                        metadata: HashMap::new(),
-                    },
-                    config::DomainMatcher {
-                        domain: "*.CASE-TEST.COM".to_string(),
-                        base_ip: "fd00:c0de::".to_string(),
-                        prefix_len: 64,
-                        metadata: HashMap::new(),
-                    },
-                    config::DomainMatcher {
-                        domain: "EXACT.CASE-TEST.ORG".to_string(),
-                        base_ip: "10.161.0.0".to_string(),
-                        prefix_len: 24,
-                        metadata: HashMap::new(),
-                    },
-                ],
-                fail_open: false,
-            }),
+            config: Arc::clone(&cfg.config),
         };
 
         // Two mixed-case A queries (e.g. DNS-0x20) must both match and deduplicate to the same VIP.
@@ -1043,24 +1051,25 @@ mod tests {
 
     #[test]
     fn test_process_dns_query_punycode_case_insensitive_and_cache_dedup() {
+        let cfg_json = serde_json::json!({
+            "domains": [
+                {
+                    "domain": "MÜNCHEN.idn-case-test.org",
+                    "base_ip": "10.162.0.0",
+                    "prefix_len": 24,
+                },
+                {
+                    "domain": "mu\u{0308}nchen.idn-case-test.org",
+                    "base_ip": "fd00:1d0a::",
+                    "prefix_len": 64,
+                },
+            ],
+            "fail_open": false,
+        });
+        let cfg =
+            DnsGatewayFilterConfig::new(cfg_json.to_string().as_bytes()).expect("valid config");
         let filter = DnsGatewayFilter {
-            config: Arc::new(config::DnsGateway {
-                domains: vec![
-                    config::DomainMatcher {
-                        domain: "MÜNCHEN.idn-case-test.org".to_string(),
-                        base_ip: "10.162.0.0".to_string(),
-                        prefix_len: 24,
-                        metadata: HashMap::new(),
-                    },
-                    config::DomainMatcher {
-                        domain: "münchen.idn-case-test.org".to_string(),
-                        base_ip: "fd00:1d0a::".to_string(),
-                        prefix_len: 64,
-                        metadata: HashMap::new(),
-                    },
-                ],
-                fail_open: false,
-            }),
+            config: Arc::clone(&cfg.config),
         };
 
         // DNS-0x20 mixed-case punycode label ("xN--mnchen-3ya") must decode to the same
