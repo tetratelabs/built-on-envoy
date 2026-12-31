@@ -81,6 +81,8 @@ See the [extension page](https://builtonenvoy.io/extensions/lookup) for the full
 
 ## Domain matching
 
+Domain matching is case-insensitive (patterns and queries are canonicalized to lowercase). The cached and published domain (exposed via `io.builtonenvoy.dns_gateway.domain` filter state and `domain_metadata` dynamic metadata) is normalized to lowercase.
+
 - **Exact**: `"example.com"` — matches only `example.com`
 - **Wildcard**: `"*.aws.com"` — matches one subdomain level (e.g. `api.aws.com`) but not `aws.com` itself or nested subdomains like `sub.api.aws.com`
 - **Catch-all**: `"*"` — matches every queried domain, minting a virtual IP for each. Use it as a low-priority final matcher to intercept all DNS and defer routing/authorization to downstream filters (e.g. `tcp_proxy` route selection on the filter state, or an `ext_authz` check) instead of enumerating every domain
@@ -111,7 +113,7 @@ winning matcher's routing/authorization.
 | Field                   | Type    | Description                                                        |
 | ----------------------- | ------- | ------------------------------------------------------------------ |
 | `domains`               | array   | Domain matchers, each with its own CIDR range                      |
-| `domains[].domain`      | string  | Exact (`"example.com"`) or wildcard (`"*.example.com"`) pattern    |
+| `domains[].domain`      | string  | Exact (`"example.com"`), wildcard (`"*.example.com"`), or catch-all (`"*"`) pattern; matched case-insensitively |
 | `domains[].base_ip`     | string  | Base address for virtual IP allocation. IPv4 (e.g. `"10.0.0.0"`, answered as an A record) or IPv6 (e.g. `"fd00::"`, answered as an AAAA record). |
 | `domains[].prefix_len`  | integer | CIDR prefix length. IPv4: 1-32 (a `/24` gives 256 IPs). IPv6: 1-128 (a `/64` gives 2^64 IPs). |
 | `domains[].metadata`    | object  | String key-value pairs exposed via filter state                    |
@@ -122,7 +124,7 @@ winning matcher's routing/authorization.
 | Field                  | Type   | Description                                                                          |
 | ---------------------- | ------ | ------------------------------------------------------------------------------------ |
 | `filter_state_prefix`  | string | Prefix for filter state keys. Default: `io.builtonenvoy.dns_gateway`                |
-| `domain_metadata`      | object | Optional. If set (`{"namespace": "...", "key": "..."}`), also publish the resolved domain as connection **dynamic metadata** under that namespace/key, for consumers that read dynamic metadata rather than filter state (e.g. a network `ext_authz` filter with `metadata_context_namespaces`). |
+| `domain_metadata`      | object | Optional. If set (`{"namespace": "...", "key": "..."}`), also publish the resolved domain (normalized to lowercase) as connection **dynamic metadata** under that namespace/key, for consumers that read dynamic metadata rather than filter state (e.g. a network `ext_authz` filter with `metadata_context_namespaces`). |
 
 ## Virtual-IP cache hardening
 
