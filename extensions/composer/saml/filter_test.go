@@ -300,6 +300,148 @@ func TestOnRequestHeaders_ValidSession_MultipleAttributes(t *testing.T) {
 	require.Equal(t, "admins,developers", headers.GetOne("x-saml-groups").ToUnsafeString())
 }
 
+func TestOnRequestHeaders_ValidSession_ClearsMissingAttributeHeaders(t *testing.T) {
+	tests := []struct {
+		name              string
+		attributeHeaders  map[string]string
+		attributes        map[string][]string
+		incomingHeaders   map[string][]string
+		wantEmail         string
+		wantGroups        string
+		wantUnrelatedKeep string
+	}{
+		{
+			name:       "missing attribute removes client-supplied header",
+			attributes: map[string][]string{"email": {"user@example.com"}},
+			incomingHeaders: map[string][]string{
+				"x-saml-subject": {"spoofed@example.com"},
+				"x-saml-groups":  {"admins"},
+				"x-other":        {"keep-me"},
+			},
+			wantEmail:         "user@example.com",
+			wantGroups:        "",
+			wantUnrelatedKeep: "keep-me",
+		},
+		{
+			name: "empty attribute slice removes client-supplied header",
+			attributes: map[string][]string{
+				"email":  {"user@example.com"},
+				"groups": {},
+			},
+			incomingHeaders: map[string][]string{
+				"x-saml-groups": {"admins"},
+				"x-other":       {"keep-me"},
+			},
+			wantEmail:         "user@example.com",
+			wantGroups:        "",
+			wantUnrelatedKeep: "keep-me",
+		},
+		{
+			name:       "nil attributes removes all configured attribute headers",
+			attributes: nil,
+			incomingHeaders: map[string][]string{
+				"x-saml-email":  {"spoofed@example.com"},
+				"x-saml-groups": {"admins"},
+				"x-other":       {"keep-me"},
+			},
+			wantEmail:         "",
+			wantGroups:        "",
+			wantUnrelatedKeep: "keep-me",
+		},
+		{
+			name: "present attributes overwrite client-supplied headers",
+			attributes: map[string][]string{
+				"email":  {"real@example.com"},
+				"groups": {"users"},
+			},
+			incomingHeaders: map[string][]string{
+				"x-saml-email":  {"spoofed@example.com"},
+				"x-saml-groups": {"admins"},
+				"x-other":       {"keep-me"},
+			},
+			wantEmail:         "real@example.com",
+			wantGroups:        "users",
+			wantUnrelatedKeep: "keep-me",
+		},
+		{
+			name: "two attributes mapped to same header keeps present attribute",
+			attributeHeaders: map[string]string{
+				"email":  "x-saml-email",
+				"groups": "x-saml-groups",
+				"roles":  "x-saml-groups",
+			},
+			attributes: map[string][]string{
+				"email":  {"user@example.com"},
+				"groups": {"admins"},
+			},
+			incomingHeaders: map[string][]string{
+				"x-saml-groups": {"spoofed"},
+				"x-other":       {"keep-me"},
+			},
+			wantEmail:         "user@example.com",
+			wantGroups:        "admins",
+			wantUnrelatedKeep: "keep-me",
+		},
+		{
+			name: "missing attribute sharing SubjectHeader preserves NameID",
+			attributeHeaders: map[string]string{
+				"email":         "x-saml-email",
+				"groups":        "x-saml-groups",
+				"subject_alias": "x-saml-subject",
+			},
+			attributes: map[string][]string{
+				"email": {"user@example.com"},
+			},
+			incomingHeaders: map[string][]string{
+				"x-saml-subject": {"spoofed@example.com"},
+				"x-saml-groups":  {"admins"},
+				"x-other":        {"keep-me"},
+			},
+			wantEmail:         "user@example.com",
+			wantGroups:        "",
+			wantUnrelatedKeep: "keep-me",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f, handle, ctrl := newTestFilter(t)
+			defer ctrl.Finish()
+
+			cfg := f.cfg.config
+			if tc.attributeHeaders != nil {
+				cfg.AttributeHeaders = tc.attributeHeaders
+			}
+			session := &SessionData{
+				NameID:     "user@example.com",
+				Attributes: tc.attributes,
+				ExpiresAt:  time.Now().Add(1 * time.Hour),
+			}
+			token, err := createSessionToken(cfg.CookieSigningKey, session)
+			require.NoError(t, err)
+
+			expectGetAttribute(handle, "/api/data", "GET", "https", "sp.example.com")
+			handle.EXPECT().Log(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+			handle.EXPECT().IncrementCounterValue(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+
+			hdrs := map[string][]string{
+				"cookie": {cfg.CookieName + "=" + token},
+			}
+			for k, v := range tc.incomingHeaders {
+				hdrs[k] = v
+			}
+			headers := fake.NewFakeHeaderMap(hdrs)
+
+			status := f.OnRequestHeaders(headers, true)
+			require.Equal(t, shared.HeadersStatusContinue, status)
+			require.Equal(t, "user@example.com", headers.GetOne("x-saml-subject").ToUnsafeString())
+			require.Equal(t, tc.wantEmail, headers.GetOne("x-saml-email").ToUnsafeString())
+			require.Equal(t, tc.wantGroups, headers.GetOne("x-saml-groups").ToUnsafeString())
+			require.Equal(t, tc.wantUnrelatedKeep, headers.GetOne("x-other").ToUnsafeString())
+		})
+	}
+}
+
 func TestFilterFactory_Create(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
