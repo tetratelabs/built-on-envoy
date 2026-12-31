@@ -6,6 +6,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -66,4 +68,33 @@ const validationRequiredBuildTags = "a,b,c"
 	}
 
 	require.Equal(t, want, files)
+}
+
+func TestRun(t *testing.T) {
+	root := t.TempDir()
+	corazaDir := filepath.Join(root, "waf", "coraza")
+	generatorDir := filepath.Join(corazaDir, "internal", "genbuildtags")
+
+	require.NoError(t, os.MkdirAll(generatorDir, 0o750))
+
+	common := []byte("BUILD_TAGS := a,b,c\n")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile.common"), common, 0o600))
+
+	makefile, err := os.ReadFile("Makefile")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(generatorDir, "Makefile"), makefile, 0o600)) //nolint:gosec // G703: destination is within a test-owned temporary directory.
+	t.Setenv("MAKEFLAGS", "")
+	t.Setenv("MAKEOVERRIDES", "")
+	t.Chdir(corazaDir)
+
+	require.NoError(t, run())
+
+	files, err := generateFiles([]string{"a", "b", "c"})
+	require.NoError(t, err)
+
+	for _, file := range files {
+		content, err := os.ReadFile(file.name)
+		require.NoError(t, err)
+		require.Equal(t, file.content, content)
+	}
 }
