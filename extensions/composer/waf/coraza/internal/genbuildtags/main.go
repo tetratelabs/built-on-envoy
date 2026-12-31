@@ -19,7 +19,7 @@ import (
 	"text/template"
 )
 
-const tmpl = `// Copyright Built On Envoy
+var tmpl = template.Must(template.New("buildtags").Parse(`// Copyright Built On Envoy
 // SPDX-License-Identifier: Apache-2.0
 // The full text of the Apache license is available in the LICENSE file at
 // the root of the repo.
@@ -32,7 +32,7 @@ package coraza
 
 const validationBuildTagsPresent = {{ .BuildTagsPresent }}
 const validationRequiredBuildTags = {{ printf "%q" .BuildTags }}
-`
+`))
 
 var validTag = regexp.MustCompile(`^[a-zA-Z0-9_.]+$`)
 
@@ -101,11 +101,6 @@ type templateData struct {
 }
 
 func generateFiles(tags []string) ([]generatedFile, error) {
-	t, err := template.New("buildtags").Parse(tmpl)
-	if err != nil {
-		return nil, err
-	}
-
 	required := strings.Join(tags, " && ")
 	missing := "!(" + required + ")"
 
@@ -125,7 +120,7 @@ func generateFiles(tags []string) ([]generatedFile, error) {
 			BuildTags:          strings.Join(tags, ","),
 		}
 
-		if err := t.Execute(&source, data); err != nil {
+		if err := tmpl.Execute(&source, data); err != nil {
 			return nil, err
 		}
 
