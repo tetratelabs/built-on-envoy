@@ -265,31 +265,99 @@ func TestFindLongestMatchingMapping(t *testing.T) {
 		},
 	}
 
-	t.Run("longest match wins", func(t *testing.T) {
-		m := config.findLongestMatchingMapping("/static/docs/readme.txt")
-		require.NotNil(t, m)
-		require.Equal(t, "/var/docs", m.FilePathPrefix)
-	})
+	tests := []struct {
+		name     string
+		cfg      *fileServerConfig
+		path     string
+		wantFile string
+	}{
+		{
+			name:     "longest match wins",
+			cfg:      config,
+			path:     "/static/docs/readme.txt",
+			wantFile: "/var/docs",
+		},
+		{
+			name:     "shorter match when longer does not apply",
+			cfg:      config,
+			path:     "/static/index.html",
+			wantFile: "/var/www",
+		},
+		{
+			name:     "exact prefix match",
+			cfg:      config,
+			path:     "/static",
+			wantFile: "/var/www",
+		},
+		{
+			name:     "exact prefix match with query string",
+			cfg:      config,
+			path:     "/static?v=1",
+			wantFile: "/var/www",
+		},
+		{
+			name:     "sibling prefix without segment boundary falls back to root",
+			cfg:      config,
+			path:     "/static-other/index.html",
+			wantFile: "/default",
+		},
+		{
+			name:     "nested sibling prefix without segment boundary falls back to parent",
+			cfg:      config,
+			path:     "/static/docs2/readme.txt",
+			wantFile: "/var/www",
+		},
+		{
+			name:     "root match",
+			cfg:      config,
+			path:     "/other",
+			wantFile: "/default",
+		},
+		{
+			name: "no match",
+			cfg: &fileServerConfig{
+				PathMappings: []pathMapping{{RequestPathPrefix: "/static", FilePathPrefix: "/var/www"}},
+			},
+			path:     "/other",
+			wantFile: "",
+		},
+		{
+			name: "sibling prefix does not match without root fallback",
+			cfg: &fileServerConfig{
+				PathMappings: []pathMapping{{RequestPathPrefix: "/static", FilePathPrefix: "/var/www"}},
+			},
+			path:     "/static-other/index.html",
+			wantFile: "",
+		},
+		{
+			name: "trailing slash prefix matches child path",
+			cfg: &fileServerConfig{
+				PathMappings: []pathMapping{{RequestPathPrefix: "/static/", FilePathPrefix: "/var/www"}},
+			},
+			path:     "/static/index.html",
+			wantFile: "/var/www",
+		},
+		{
+			name: "empty path does not match",
+			cfg: &fileServerConfig{
+				PathMappings: []pathMapping{{RequestPathPrefix: "/static", FilePathPrefix: "/var/www"}},
+			},
+			path:     "",
+			wantFile: "",
+		},
+	}
 
-	t.Run("shorter match when longer does not apply", func(t *testing.T) {
-		m := config.findLongestMatchingMapping("/static/index.html")
-		require.NotNil(t, m)
-		require.Equal(t, "/var/www", m.FilePathPrefix)
-	})
-
-	t.Run("root match", func(t *testing.T) {
-		m := config.findLongestMatchingMapping("/other")
-		require.NotNil(t, m)
-		require.Equal(t, "/default", m.FilePathPrefix)
-	})
-
-	t.Run("no match", func(t *testing.T) {
-		config := &fileServerConfig{
-			PathMappings: []pathMapping{{RequestPathPrefix: "/static", FilePathPrefix: "/var/www"}},
-		}
-		m := config.findLongestMatchingMapping("/other")
-		require.Nil(t, m)
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := tt.cfg.findLongestMatchingMapping(tt.path)
+			if tt.wantFile == "" {
+				require.Nil(t, m)
+			} else {
+				require.NotNil(t, m)
+				require.Equal(t, tt.wantFile, m.FilePathPrefix)
+			}
+		})
+	}
 }
 
 // Tests for contentTypeForPath
@@ -430,18 +498,23 @@ func TestOnRequestHeaders_EmptyPath(t *testing.T) {
 
 func TestOnRequestHeaders_NonMatchingPath(t *testing.T) {
 	tmpDir := setupTestFiles(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
-	filter, _ := createTestFilter(t, ctrl, tmpDir)
+	for _, path := range []string{"/other/foo.html", "/static-other/index.html"} {
+		t.Run(path, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
 
-	headers := fake.NewFakeHeaderMap(map[string][]string{
-		":path":   {"/other/foo.html"},
-		":method": {"GET"},
-	})
+			filter, _ := createTestFilter(t, ctrl, tmpDir)
 
-	status := filter.OnRequestHeaders(headers, true)
-	require.Equal(t, shared.HeadersStatusContinue, status)
+			headers := fake.NewFakeHeaderMap(map[string][]string{
+				":path":   {path},
+				":method": {"GET"},
+			})
+
+			status := filter.OnRequestHeaders(headers, true)
+			require.Equal(t, shared.HeadersStatusContinue, status)
+		})
+	}
 }
 
 func TestOnRequestHeaders_MethodNotAllowed(t *testing.T) {
