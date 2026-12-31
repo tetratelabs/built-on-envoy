@@ -76,12 +76,27 @@ func (c *fileServerConfig) validate() error {
 	return nil
 }
 
+// matchesPathPrefix reports whether path matches prefix on a path segment boundary.
+func matchesPathPrefix(path, prefix string) bool {
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	if len(path) == len(prefix) || strings.HasSuffix(prefix, "/") {
+		return true
+	}
+	return path[len(prefix)] == '/'
+}
+
 // findLongestMatchingMapping returns the longest matching path mapping for the given path.
 func (c *fileServerConfig) findLongestMatchingMapping(requestPath string) *pathMapping {
+	pathOnly := requestPath
+	if idx := strings.IndexByte(pathOnly, '?'); idx != -1 {
+		pathOnly = pathOnly[:idx]
+	}
 	var best *pathMapping
 	for i := range c.PathMappings {
 		m := &c.PathMappings[i]
-		if strings.HasPrefix(requestPath, m.RequestPathPrefix) {
+		if matchesPathPrefix(pathOnly, m.RequestPathPrefix) {
 			if best == nil || len(m.RequestPathPrefix) > len(best.RequestPathPrefix) {
 				best = m
 			}
