@@ -20,8 +20,10 @@ type anthropicRequest struct {
 
 // anthropicUsage holds token-usage fields from an Anthropic response.
 type anthropicUsage struct {
-	InputTokens  uint32 `json:"input_tokens"`
-	OutputTokens uint32 `json:"output_tokens"`
+	InputTokens              uint32 `json:"input_tokens"`
+	CacheCreationInputTokens uint32 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     uint32 `json:"cache_read_input_tokens"`
+	OutputTokens             uint32 `json:"output_tokens"`
 }
 
 // anthropicResponse is the minimal subset of an Anthropic Messages API response body.
@@ -38,9 +40,7 @@ type anthropicMessageStartData struct {
 
 // anthropicMessageDeltaData is the payload of an Anthropic "message_delta" SSE event.
 type anthropicMessageDeltaData struct {
-	Usage struct {
-		OutputTokens uint32 `json:"output_tokens"`
-	} `json:"usage"`
+	Usage anthropicUsage `json:"usage"`
 }
 
 // --- LLMRequest implementation ---
@@ -87,10 +87,10 @@ func parseAnthropicResponse(body []byte) (LLMResponse, error) {
 
 // anthropicLLMResponseChunk implements LLMResponseChunk for the Anthropic streaming API.
 type anthropicLLMResponseChunk struct {
-	usage LLMUsage
+	raw anthropicUsage
 }
 
-func (c *anthropicLLMResponseChunk) GetUsage() LLMUsage { return c.usage }
+func (c *anthropicLLMResponseChunk) GetUsage() LLMUsage { return anthropicUsageToLLM(c.raw) }
 
 // parseAnthropicChunk parses a single Anthropic SSE event and returns an
 // LLMResponseChunk containing any usage data carried by that event.
@@ -102,25 +102,27 @@ func parseAnthropicChunk(eventType string, data []byte) (anthropicLLMResponseChu
 		if err := json.Unmarshal(data, &msg); err != nil {
 			return anthropicLLMResponseChunk{}, err
 		}
-		return anthropicLLMResponseChunk{usage: anthropicUsageToLLM(msg.Message.Usage)}, nil
+		return anthropicLLMResponseChunk{raw: msg.Message.Usage}, nil
 
 	case "message_delta":
 		var delta anthropicMessageDeltaData
 		if err := json.Unmarshal(data, &delta); err != nil {
 			return anthropicLLMResponseChunk{}, err
 		}
-		return anthropicLLMResponseChunk{usage: LLMUsage{OutputTokens: delta.Usage.OutputTokens}}, nil
+		return anthropicLLMResponseChunk{raw: delta.Usage}, nil
 	}
 	return anthropicLLMResponseChunk{}, nil
 }
 
 // anthropicUsageToLLM converts an anthropicUsage to an LLMUsage.
-// Returns the zero value when u is nil.
+// Anthropic reports uncached input_tokens separately from prompt-cache tokens,
+// so cache_creation_input_tokens and cache_read_input_tokens are included in InputTokens.
 func anthropicUsageToLLM(u anthropicUsage) LLMUsage {
+	inputTokens := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens
 	return LLMUsage{
-		InputTokens:  u.InputTokens,
+		InputTokens:  inputTokens,
 		OutputTokens: u.OutputTokens,
-		TotalTokens:  u.InputTokens + u.OutputTokens,
+		TotalTokens:  inputTokens + u.OutputTokens,
 	}
 }
 
@@ -134,10 +136,9 @@ var (
 // anthropicSSEParser accumulates usage information from an Anthropic streaming SSE response.
 // It consumes body chunks as they arrive and produces an LLMResponse when finished.
 type anthropicSSEParser struct {
-	buf          []byte
-	done         bool
-	inputTokens  uint32
-	outputTokens uint32
+	buf   []byte
+	done  bool
+	usage anthropicUsage
 	// currentEvent tracks the most recently seen "event:" value so that the
 	// following "data:" line can be routed to the correct handler.
 	currentEvent string
@@ -187,23 +188,25 @@ func (a *anthropicSSEParser) processEvent(eventType string, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("llm-proxy: failed to parse Anthropic SSE event %q: %w", eventType, err)
 	}
-	if u := chunk.GetUsage(); u != (LLMUsage{}) {
-		if u.InputTokens > 0 {
-			a.inputTokens = u.InputTokens
+	if chunk.GetUsage() != (LLMUsage{}) {
+		if chunk.raw.InputTokens > 0 {
+			a.usage.InputTokens = chunk.raw.InputTokens
 		}
-		if u.OutputTokens > 0 {
-			a.outputTokens = u.OutputTokens
+		if chunk.raw.CacheCreationInputTokens > 0 {
+			a.usage.CacheCreationInputTokens = chunk.raw.CacheCreationInputTokens
+		}
+		if chunk.raw.CacheReadInputTokens > 0 {
+			a.usage.CacheReadInputTokens = chunk.raw.CacheReadInputTokens
+		}
+		if chunk.raw.OutputTokens > 0 {
+			a.usage.OutputTokens = chunk.raw.OutputTokens
 		}
 	}
 	return nil
 }
 
 func (a *anthropicSSEParser) Finish() (LLMResponse, error) {
-	return &anthropicLLMResponse{usage: LLMUsage{
-		InputTokens:  a.inputTokens,
-		OutputTokens: a.outputTokens,
-		TotalTokens:  a.inputTokens + a.outputTokens,
-	}}, nil
+	return &anthropicLLMResponse{usage: anthropicUsageToLLM(a.usage)}, nil
 }
 
 // anthropicFactory implements LLMFactory for the Anthropic Messages API.

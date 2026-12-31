@@ -69,6 +69,59 @@ func TestParseAnthropicResponse_InvalidJSON(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestParseAnthropicResponse_PromptCaching(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		wantUsage LLMUsage
+	}{
+		{
+			name: "cache creation and read tokens",
+			body: `{"usage":{"input_tokens":10,"cache_creation_input_tokens":100,"cache_read_input_tokens":200,"output_tokens":30}}`,
+			wantUsage: LLMUsage{
+				InputTokens:  310,
+				OutputTokens: 30,
+				TotalTokens:  340,
+			},
+		},
+		{
+			name: "cache read only with zero uncached input",
+			body: `{"usage":{"input_tokens":0,"cache_read_input_tokens":500,"output_tokens":20}}`,
+			wantUsage: LLMUsage{
+				InputTokens:  500,
+				OutputTokens: 20,
+				TotalTokens:  520,
+			},
+		},
+		{
+			name: "cache creation only",
+			body: `{"usage":{"input_tokens":5,"cache_creation_input_tokens":150,"output_tokens":15}}`,
+			wantUsage: LLMUsage{
+				InputTokens:  155,
+				OutputTokens: 15,
+				TotalTokens:  170,
+			},
+		},
+		{
+			name: "no cache fields preserves default",
+			body: `{"usage":{"input_tokens":12,"output_tokens":34}}`,
+			wantUsage: LLMUsage{
+				InputTokens:  12,
+				OutputTokens: 34,
+				TotalTokens:  46,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := parseAnthropicResponse([]byte(tc.body))
+			require.NoError(t, err)
+			require.Equal(t, tc.wantUsage, resp.GetUsage())
+		})
+	}
+}
+
 // --- parseAnthropicChunk ---
 
 func TestParseAnthropicChunk_MessageStart(t *testing.T) {
@@ -165,4 +218,79 @@ func TestAnthropicSSEParser_IgnoresAfterDone(t *testing.T) {
 	resp, err := acc.Finish()
 	require.NoError(t, err)
 	require.Equal(t, LLMUsage{}, resp.GetUsage())
+}
+
+func TestAnthropicSSEParser_PromptCaching(t *testing.T) {
+	tests := []struct {
+		name      string
+		events    string
+		wantUsage LLMUsage
+	}{
+		{
+			name: "message_start with cache creation and read tokens",
+			events: "event: message_start\n" +
+				"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":200,\"output_tokens\":0}}}\n\n" +
+				"event: message_delta\n" +
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":25}}\n\n" +
+				"event: message_stop\n" +
+				"data: {\"type\":\"message_stop\"}\n\n",
+			wantUsage: LLMUsage{
+				InputTokens:  310,
+				OutputTokens: 25,
+				TotalTokens:  335,
+			},
+		},
+		{
+			name: "message_start with zero uncached input and cache read",
+			events: "event: message_start\n" +
+				"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0,\"cache_read_input_tokens\":400,\"output_tokens\":0}}}\n\n" +
+				"event: message_delta\n" +
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":15}}\n\n" +
+				"event: message_stop\n" +
+				"data: {\"type\":\"message_stop\"}\n\n",
+			wantUsage: LLMUsage{
+				InputTokens:  400,
+				OutputTokens: 15,
+				TotalTokens:  415,
+			},
+		},
+		{
+			name: "message_delta with cumulative cached input tokens",
+			events: "event: message_start\n" +
+				"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":200,\"output_tokens\":0}}}\n\n" +
+				"event: message_delta\n" +
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":50,\"cache_read_input_tokens\":200,\"output_tokens\":30}}\n\n" +
+				"event: message_stop\n" +
+				"data: {\"type\":\"message_stop\"}\n\n",
+			wantUsage: LLMUsage{
+				InputTokens:  260,
+				OutputTokens: 30,
+				TotalTokens:  290,
+			},
+		},
+		{
+			name: "message_delta with input_tokens without cache fields preserves message_start cache tokens",
+			events: "event: message_start\n" +
+				"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":200,\"output_tokens\":0}}}\n\n" +
+				"event: message_delta\n" +
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":10,\"output_tokens\":30}}\n\n" +
+				"event: message_stop\n" +
+				"data: {\"type\":\"message_stop\"}\n\n",
+			wantUsage: LLMUsage{
+				InputTokens:  310,
+				OutputTokens: 30,
+				TotalTokens:  340,
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			acc := newAnthropicSSEParser()
+			require.NoError(t, acc.Feed([]byte(tc.events)))
+			resp, err := acc.Finish()
+			require.NoError(t, err)
+			require.Equal(t, tc.wantUsage, resp.GetUsage())
+		})
+	}
 }
