@@ -122,6 +122,7 @@ func (o *openAPIValidatorHttpFilter) OnRequestHeaders(headers shared.HeaderMap, 
 	route, pathParams, err := o.config.router.FindRoute(httpReq)
 	if err != nil {
 		if o.config.AllowUnmatchedPaths {
+			o.requestProcessed = true
 			o.handle.Log(shared.LogLevelInfo, "openapi-validator: allowing unmatched path %s %s", method, path)
 			return shared.HeadersStatusContinue
 		}
@@ -229,6 +230,7 @@ func (o *openAPIValidatorHttpFilter) validateRequest(body []byte) bool {
 
 // denyRequest handles a validation failure from OnRequestHeaders. It respects dry_run mode.
 func (o *openAPIValidatorHttpFilter) denyRequest(err error) shared.HeadersStatus {
+	o.requestProcessed = true
 	if o.config.DryRun {
 		o.handle.Log(shared.LogLevelInfo, "openapi-validator: dry-run: would deny request: %s", err.Error())
 		return shared.HeadersStatusContinue
