@@ -34,8 +34,10 @@ jobs:
             extensions/composer/go.sum
             tools/go.sum
 
-      # Format, lint and coverage do not depend on the platform.
+      # Format, lint, generation checks and coverage do not depend on the platform.
       - run: make format lint
+        if: runner.os == 'Linux'
+      - run: make check
         if: runner.os == 'Linux'
       - run: make test-coverage
         if: runner.os == 'Linux'

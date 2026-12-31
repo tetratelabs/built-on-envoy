@@ -56,11 +56,15 @@ func GetOrCreateSharedWAFFromConfig(cfg Config, l *zap.Logger) (*SharedWAF, erro
 		// An alias or the default: show which CRS version it selects, since upgrades can move it.
 		l.Info("using OWASP CRS "+crs.version, zap.String("crs_version", cfg.CRSVersion))
 	}
-	rootFS := crs.fs
-	if cfg.UserFS != nil {
-		rootFS = mergefs.Merge(crs.fs, userFS{cfg.UserFS})
+	return crs.wafs.getOrCreate(cfg.Directives, cfg.LogToEnvoy, l, configurationFS(crs, cfg.UserFS))
+}
+
+// configurationFS resolves files identically for runtime and standalone builds.
+func configurationFS(crs *crsBundle, additional fs.FS) fs.FS {
+	if additional != nil {
+		return mergefs.Merge(crs.fs, userFS{additional})
 	}
-	return crs.wafs.getOrCreate(cfg.Directives, cfg.LogToEnvoy, l, rootFS)
+	return crs.fs
 }
 
 // userFS adapts a UserFS for mergefs and Coraza:

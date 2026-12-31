@@ -101,6 +101,7 @@ lint:
 test:
 	@echo "Running tests..."
 	@go test $(COMPOSER_BUILD_TAG) $(GO_TEST_ARGS) ./...
+	GOFLAGS="" BOE_VALIDATION_TEST_MODE=missing go test -count=1 ./waf -run '^TestValidationBuildTagsMissing$$' -v
 
 .PHONY: test-coverage
 test-coverage:
@@ -146,7 +147,7 @@ build_cmd_native = CGO_ENABLED=1 go build -trimpath -buildmode=c-shared $(COMPOS
 build_cmd_cross  = docker buildx build --platform=$(force_target_os)/$(ARCH) --output type=local,dest=. --build-arg GO_VERSION="$(GO_VERSION)" --build-arg BUILD_TAG="$(COMPOSER_BUILD_TAG)" --build-arg LIB_NAME="lib$(NAME).so" -f ./Dockerfile .
 
 .PHONY: build
-build:
+build: gen
 	$(if $(filter $(force_target_os),$(host_os)),$(build_cmd_native),$(build_cmd_cross))
 
 .PHONY: install
@@ -162,7 +163,7 @@ install: build
 # For single local platform build, we will add the OS and ARCH to the image tag to avoid confusion.
 # And we will not push it to the registry by default.
 .PHONY: build_image
-build_image:
+build_image: gen
 	docker buildx build \
 		--output type=docker,oci-mediatypes=true \
 		--provenance=false \
@@ -179,7 +180,7 @@ build_image:
 # See extensions/oci.mk for the dist/push_platform/push_index flow.
 DIST_OUT := $(DIST_DIR)/$(NAME)
 .PHONY: dist
-dist:  ## Build the library for the host platform into $(DIST_OUT)
+dist: gen ## Build the library for the host platform into $(DIST_OUT)
 	@echo "Building $(NAME) for $(DIST_OS)/$(DIST_ARCH) into $(DIST_OUT)..."
 	rm -rf "$(DIST_OUT)" $(call digest_file,$(NAME))
 # Linux builds inside the Dockerfile rather than with the host toolchain: cgo links against the
@@ -266,3 +267,16 @@ install_plugins: ## Install all plugins locally
 	@for dir in $(PLUGIN_CLEAN_DIRS); do \
 		$(MAKE) -f Makefile.plugin install EXTENSION_PATH=$$dir; \
 	done
+
+.PHONY: gen
+gen:
+	go generate ./waf/coraza
+
+.PHONY: check
+check: gen
+	@if [ -n "$$(git status -s)" ]; then \
+		echo "The following differences will fail CI until committed:"; \
+		git status; \
+		echo "Please ensure you have run 'make check' and committed the changes."; \
+		exit 1; \
+	fi
